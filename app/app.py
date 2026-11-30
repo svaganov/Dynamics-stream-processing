@@ -384,7 +384,10 @@ def _normalize_streams_doc(raw):
                     _normalize_station(item, fallback_id=fallback_id, fallback_name="Станция {}".format(i + 1))
                 )
 
-    if not doc["streams"]:
+    # Пустой список станций — валидное состояние (все станции удалены):
+    # не подсовываем дефолтную, иначе удалённая последняя станция
+    # воскресала бы при каждой загрузке реестра.
+    if not doc["streams"] and not (isinstance(raw, dict) and isinstance(raw.get("streams"), list)):
         doc["streams"].append(_default_station())
 
     # Загрузка должна быть отказоустойчивой: поврежденный реестр чиним, а не падаем.
@@ -550,8 +553,8 @@ def delete_station(station_id):
     with _streams_lock:
         doc = _load_streams_unlocked()
         original = len(doc["streams"])
-        if original <= 1:
-            raise ValueError("нельзя удалить последнюю станцию")
+        # Последнюю станцию тоже можно удалить: пустой реестр — нормальное
+        # состояние (дашборд предложит добавить поток кнопкой «+ Поток»).
         doc["streams"] = [s for s in doc["streams"] if s["id"] != station_id]
         if len(doc["streams"]) == original:
             raise KeyError(station_id)

@@ -732,9 +732,8 @@ function renderStationSelect() {
 function updateStationHeader() {
   const station = selectedStation();
   const hasStation = Boolean(station);
-  const total = streamsDoc.streams.length;
   $("stationSelect").disabled = !hasStation;
-  $("btnDeleteStation").disabled = !hasStation || total <= 1;
+  $("btnDeleteStation").disabled = !hasStation; // последнюю станцию тоже можно удалить
   $("btnStart").disabled = !hasStation;
   $("btnRestart").disabled = !hasStation;
   $("btnStop").disabled = !hasStation;

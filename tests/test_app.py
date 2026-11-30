@@ -1070,12 +1070,22 @@ class PanelApiTest(unittest.TestCase):
         res = self.client.get("/api/health").get_json()
         self.assertFalse(res["ffmpeg_available"])
 
-    def test_delete_last_station_is_rejected(self):
+    def test_delete_last_station_leaves_empty_registry(self):
+        # Последнюю станцию удалить можно: реестр становится пустым,
+        # автодобавления дефолтной станции не происходит.
         res = self.client.delete("/api/streams/station-1")
-        self.assertEqual(res.status_code, 409)
-        self.assertIn("последнюю", res.get_json()["error"])
+        self.assertTrue(res.get_json()["ok"], res.get_json())
         data = self.client.get("/api/streams").get_json()
-        self.assertEqual([s["id"] for s in data["streams"]], ["station-1"])
+        self.assertEqual(data["streams"], [])
+        # Пустой реестр не «чинится» дефолтной станцией при повторной загрузке.
+        data = self.client.get("/api/streams").get_json()
+        self.assertEqual(data["streams"], [])
+        # Легаси-эндпойнты корректно сообщают об отсутствии станций.
+        res = self.client.get("/api/config")
+        self.assertEqual(res.status_code, 404)
+        # Новую станцию после этого добавить можно.
+        res = self.client.post("/api/streams", json={})
+        self.assertEqual(res.status_code, 201, res.get_json())
 
     def test_container_mode_uses_volume_and_network(self):
         # Режим «панель в контейнере»: воркер в общей сети, скрипт с named

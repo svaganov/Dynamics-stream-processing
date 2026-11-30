@@ -19,3 +19,6 @@ __pycache__/
 docker-compose.override.yml
 
 .design-ref/
+
+# Служебные лок-файлы Word
+~$*.docx
