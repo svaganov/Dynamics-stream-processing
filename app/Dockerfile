@@ -25,6 +25,10 @@ COPY app/static ./static
 # скармливает его демону tar-потоком, если WORKER_IMAGE не найден.
 COPY worker /worker_build
 
+# То же для образа анализатора (ANALYZER_IMAGE): fallback-сборка, если
+# реестр с ghcr.io/svaganov/audio-analyzer недоступен.
+COPY analyzer /analyzer_build
+
 # streams.json и рантайм-скрипты воркеров живут на смонтированном томе,
 # чтобы конфиг переживал пересборку образа и был виден воркерам.
 ENV HOST=0.0.0.0 \

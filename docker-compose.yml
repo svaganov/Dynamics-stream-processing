@@ -48,9 +48,13 @@ services:
       WORKER_IMAGE: audio-worker:2.4.2
       # Откуда скачивать образ воркера, если его нет локально (пусто — только сборка)
       WORKER_REGISTRY_IMAGE: ghcr.io/svaganov/audio-worker:2.4.2
+      # Анализатор (кнопка «Анализ уровня и громкости») — аналогично воркеру
+      ANALYZER_IMAGE: audio-analyzer:2.0-panel
+      ANALYZER_REGISTRY_IMAGE: ghcr.io/svaganov/audio-analyzer:2.0-panel
       WORKER_NETWORK: audiopanel_net
       WORKER_VOLUME: panel-data
-      # WORKER_AUTO_BUILD: "0"   # отключить автосборку образа воркера
+      # WORKER_AUTO_BUILD: "0"   # отключить автополучение образа воркера
+      # ANALYZER_AUTO_BUILD: "0" # отключить автополучение образа анализатора
       # Для удалённого демона задайте снаружи:
       # DOCKER_HOST: tcp://remote-host:2376
     restart: unless-stopped

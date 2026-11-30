@@ -316,7 +316,11 @@ POST /api/streams/<id>/bypass      {"enabled": true|false}
 | `WORKER_VOLUME`      | общий named volume данных в контейнерном режиме (по умолчанию `panel-data`) |
 | `WORKER_BIND_ROOT`   | (только старая схема bind-mount) хостовый путь рантайм-каталога для демона Docker |
 | `WORKER_IMAGE`       | образ воркера Liquidsoap (по умолчанию `audio-worker:2.4.2`) |
-| `WORKER_AUTO_BUILD`  | `0` — отключить автосборку образа воркера в entrypoint панели |
+| `WORKER_REGISTRY_IMAGE` | откуда скачивать образ воркера при его отсутствии (по умолчанию GHCR проекта) |
+| `WORKER_AUTO_BUILD`  | `0` — отключить автополучение образа воркера в entrypoint панели |
+| `ANALYZER_IMAGE`     | образ анализатора (по умолчанию `audio-analyzer:2.0-panel`) |
+| `ANALYZER_REGISTRY_IMAGE` | откуда скачивать образ анализатора (по умолчанию `ghcr.io/svaganov/audio-analyzer:2.0-panel`) |
+| `ANALYZER_AUTO_BUILD` | `0` — отключить автополучение образа анализатора (по умолчанию наследует `WORKER_AUTO_BUILD`) |
 | `DOCKER_HOST`        | удалённый демон Docker, напр. `tcp://host:2376`        |
 
 Основные маршруты:

@@ -15,6 +15,10 @@ on:
         description: "Тег образа воркера (audio-worker:<tag>)"
         required: true
         default: "2.4.2"
+      analyzer_tag:
+        description: "Тег образа анализатора (audio-analyzer:<tag>-panel)"
+        required: true
+        default: "2.0-panel"
 
 permissions:
   contents: read
@@ -56,3 +60,15 @@ jobs:
             ghcr.io/${{ github.repository_owner }}/audio-worker:latest
           cache-from: type=gha,scope=worker
           cache-to: type=gha,mode=max,scope=worker
+
+      - name: Build & push audio-analyzer
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          file: analyzer/Dockerfile
+          push: true
+          tags: |
+            ghcr.io/${{ github.repository_owner }}/audio-analyzer:${{ inputs.analyzer_tag }}
+            ghcr.io/${{ github.repository_owner }}/audio-analyzer:latest
+          cache-from: type=gha,scope=analyzer
+          cache-to: type=gha,mode=max,scope=analyzer
