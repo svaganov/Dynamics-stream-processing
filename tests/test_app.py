@@ -540,6 +540,16 @@ class PanelApiTest(unittest.TestCase):
                                return_value="ERROR: unknown command\nEND"):
             self.assertIsNone(manager.input_connected())
 
+        # input.harbor (push): «source client connected from …» — в эфире;
+        # «no source client connected» — ждём источник
+        with mock.patch.object(manager, "_ice_telnet",
+                               return_value="source client connected from 172.20.0.1\nEND"):
+            self.assertIs(manager.input_connected(), True)
+
+        with mock.patch.object(manager, "_ice_telnet",
+                               return_value="no source client connected\nEND"):
+            self.assertIs(manager.input_connected(), False)
+
         with mock.patch.object(manager, "_ice_telnet", side_effect=OSError("closed")):
             self.assertIsNone(manager.input_connected())
 
@@ -786,6 +796,111 @@ class PanelApiTest(unittest.TestCase):
         out = panel.containerize_loopback(cfg)
         self.assertEqual(out["outputs"][0]["icecast"]["host"], "icecast.example-cdn.com")
         self.assertEqual(out["source"]["url"], "https://radio.example.com/stream.aacp")
+
+    def test_source_push_mode_normalized(self):
+        # Push-режим: нормализация блока push, дефолты порта/маунта.
+        res = self.client.post("/api/streams", json={
+            "source": {"mode": "push", "push": {"password": "pw"}},
+        })
+        self.assertEqual(res.status_code, 201, res.get_json())
+        st = res.get_json()["station"]
+        self.assertEqual(st["source"]["mode"], "push")
+        self.assertEqual(st["source"]["push"]["port"], 9501)
+        self.assertEqual(st["source"]["push"]["mount"], "/live")
+        self.assertEqual(st["source"]["push"]["user"], "source")
+        self.assertEqual(st["source"]["push"]["password"], "pw")
+
+    def test_source_push_port_must_be_unique(self):
+        # Две push-станции на одном порту — конфликт 409.
+        res = self.client.post("/api/streams", json={
+            "id": "push-1",
+            "source": {"mode": "push", "push": {"port": 9600}},
+        })
+        self.assertEqual(res.status_code, 201, res.get_json())
+        res = self.client.post("/api/streams", json={
+            "id": "push-2",
+            "source": {"mode": "push", "push": {"port": 9600}},
+        })
+        self.assertEqual(res.status_code, 409)
+        self.assertIn("push-порт", res.get_json()["error"])
+        # а на другом порту — можно
+        res = self.client.post("/api/streams", json={
+            "id": "push-3",
+            "source": {"mode": "push", "push": {"port": 9601}},
+        })
+        self.assertEqual(res.status_code, 201, res.get_json())
+
+    def test_source_invalid_mode_falls_back_to_pull(self):
+        res = self.client.post("/api/streams", json={
+            "source": {"mode": "bogus", "url": "http://x/s"},
+        })
+        self.assertEqual(res.status_code, 201, res.get_json())
+        self.assertEqual(res.get_json()["station"]["source"]["mode"], "pull")
+
+    def test_push_port_published_for_push_station(self):
+        # Воркер push-станции публикует harbor-порт на хосте.
+        self.assertEqual(panel._push_harbor_port(
+            {"source": {"mode": "push", "push": {"port": 9501}}}), 9501)
+        self.assertIsNone(panel._push_harbor_port(
+            {"source": {"mode": "pull"}}))
+        self.assertIsNone(panel._push_harbor_port({"source": {}}))
+        self.assertIsNone(panel._push_harbor_port({}))
+
+    def test_autostart_defaults_off_and_normalizes(self):
+        # По умолчанию автостарт выключен; значение приводится к bool.
+        res = self.client.post("/api/streams", json={"id": "as-1"})
+        self.assertEqual(res.status_code, 201, res.get_json())
+        self.assertEqual(res.get_json()["station"]["autostart"], {"enabled": False})
+
+        res = self.client.put("/api/streams/as-1",
+                              json={"autostart": {"enabled": True}})
+        self.assertEqual(res.status_code, 200, res.get_json())
+        self.assertTrue(res.get_json()["station"]["autostart"]["enabled"])
+        # точечный PUT не трогает остальную конфигурацию
+        st = self.client.get("/api/streams").get_json()["streams"]
+        self.assertTrue([s for s in st if s["id"] == "as-1"][0]["autostart"]["enabled"])
+
+        res = self.client.put("/api/streams/as-1",
+                              json={"autostart": {"enabled": 0}})
+        self.assertFalse(res.get_json()["station"]["autostart"]["enabled"])
+
+    def test_autostart_streams_starts_only_enabled(self):
+        # Фоновый автозапуск поднимает только станции с autostart.enabled.
+        doc = {"settings": {}, "streams": [
+            panel._normalize_station({"id": "s-on", "autostart": {"enabled": True}}),
+            panel._normalize_station({"id": "s-off"}),
+        ]}
+        started = []
+
+        class FakeManager:
+            def __init__(self, sid):
+                self.sid = sid
+
+            def start(self, cfg):
+                started.append(self.sid)
+                return True, "запущен"
+
+        with mock.patch.object(panel.time, "sleep"), \
+                mock.patch.object(panel, "get_manager", side_effect=FakeManager):
+            panel._autostart_streams(doc)
+        self.assertEqual(started, ["s-on"])
+
+    def test_autostart_streams_retries_on_failure(self):
+        # Падение старта (Docker ещё не поднялся) — до 3 попыток, затем сдаёмся.
+        doc = {"settings": {}, "streams": [
+            panel._normalize_station({"id": "s-flaky", "autostart": {"enabled": True}}),
+        ]}
+        calls = []
+
+        class FlakyManager:
+            def start(self, cfg):
+                calls.append(1)
+                return False, "docker daemon not ready"
+
+        with mock.patch.object(panel.time, "sleep"), \
+                mock.patch.object(panel, "get_manager", return_value=FlakyManager()):
+            panel._autostart_streams(doc)
+        self.assertEqual(len(calls), 3)
 
     def test_containerize_loopback_preserves_url_userinfo_and_port(self):
         cfg = {"source": {"url": "http://user:pw@localhost:9000/a"},

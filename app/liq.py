@@ -470,16 +470,40 @@ def generate_liq_script(cfg):
         'settings.server.telnet.bind_addr := "0.0.0.0"',
         "",
         'source_url = "{url}"'.format(url=_liq_string(url)),
-        "input_s = input.http(",
-        '  id="input",',
-        "  max_buffer=10.0,",
-        "  poll_delay=1.0,",
-        "  timeout=10.0,",
-        '  user_agent="AudioPanel-Worker/2.0",',
-        "  source_url",
-        ")",
-        "",
-        "s = input_s",
+    ]
+    if src.get("mode") == "push":
+        # Push-режим: станция — маунтпоинт (как Icecast), внешний source-
+        # клиент шлёт поток к нам (SOURCE/PUT). Порт слушаем на 0.0.0.0 —
+        # в контейнере он публикуется наружу (см. DockerWorkerManager).
+        push = src.get("push") or {}
+        parts += [
+            "# Приёмник входного потока (harbor): source-клиент шлёт поток к нам",
+            'settings.harbor.bind_addrs := ["0.0.0.0"]',
+            "input_s = input.harbor(",
+            '  id="input",',
+            "  port={port},".format(port=int(push.get("port", 9501))),
+            '  user="{user}",'.format(user=_liq_string(str(push.get("user") or "source"))),
+            '  password="{password}",'.format(password=_liq_string(str(push.get("password") or ""))),
+            '  buffer=10.0,',
+            '  "{mount}"'.format(mount=_liq_string(str(push.get("mount") or "/live"))),
+            ")",
+            "",
+            "s = input_s",
+        ]
+    else:
+        parts += [
+            "input_s = input.http(",
+            '  id="input",',
+            "  max_buffer=10.0,",
+            "  poll_delay=1.0,",
+            "  timeout=10.0,",
+            '  user_agent="AudioPanel-Worker/2.0",',
+            "  source_url",
+            ")",
+            "",
+            "s = input_s",
+        ]
+    parts += [
         "",
         "# StreamTitle и прочие теги источника — в лог воркера (видно в панели)",
         "def panel_log_metadata(m) =",
@@ -556,7 +580,12 @@ def generate_liq_script(cfg):
 
 
 def mask_liq_script(script, cfg):
-    """Замаскированная для показа в UI копия скрипта (пароли Icecast выходов)."""
+    """Замаскированная для показа в UI копия скрипта (пароли Icecast выходов
+    и push-входа)."""
+    push = (cfg.get("source") or {}).get("push") or {}
+    push_password = str(push.get("password") or "")
+    if push_password:
+        script = script.replace('password="{}"'.format(push_password), 'password="***"')
     for out in cfg.get("outputs") or []:
         if not isinstance(out, dict):
             continue

@@ -229,7 +229,12 @@ $("eq_enabled").addEventListener("change", () => { applyEqLive(); });
 
 const FIELDS = {
   bypass:         ["bypass", "bool"],
+  src_mode:       ["source", "mode"],
   src_url:        ["source", "url"],
+  src_push_port:      ["source", "push", "port", "num"],
+  src_push_mount:     ["source", "push", "mount"],
+  src_push_user:      ["source", "push", "user"],
+  src_push_password:  ["source", "push", "password"],
   src_reconnect:  ["source", "reconnect", "bool"],
   src_reconnect_delay_max: ["source", "reconnect_delay_max", "num"],
   fb_enabled:     ["fallback", "enabled", "bool"],
@@ -255,6 +260,7 @@ const FIELDS = {
   ffmpeg_path:    ["ffmpeg_path"],
   ar_enabled:     ["autorestart", "enabled", "bool"],
   ar_delay:       ["autorestart", "delay", "num"],
+  autostart_enabled: ["autostart", "enabled", "bool"],
 };
 
 function collectConfig() {
@@ -303,6 +309,7 @@ function fillForm(cfg) {
   collapsedOutputs.clear(); // при загрузке станции список выходов свёрнут
   outputsState.forEach((out) => collapsedOutputs.add(out.id));
   renderOutputsEditor(cfg.monitor_output || "");
+  syncSourceMode();
   syncEqLabels();
   syncLabels();
   syncCardState();
@@ -570,6 +577,15 @@ $("btnAddOutput").addEventListener("click", () => {
 
 $("monitor_output").addEventListener("change", () => { refreshCommand(); });
 
+/* Режим источника: pull (тянем URL) или push (мы — маунтпоинт). */
+function syncSourceMode() {
+  const mode = $("src_mode").value;
+  $("pullFields").style.display = mode === "push" ? "none" : "";
+  $("pushFields").style.display = mode === "push" ? "" : "none";
+}
+
+$("src_mode").addEventListener("change", () => { syncSourceMode(); refreshCommand(); });
+
 /* ---------- labels & disabled sections ---------- */
 
 const LABEL_FMT = {
@@ -640,7 +656,10 @@ function outputUrlOfOut(out) {
 
 function syncChain() {
   const cfg = collectConfig();
-  $("rpInput").textContent = cfg.source.url || "—";
+  const _src = cfg.source || {};
+  $("rpInput").textContent = _src.mode === "push"
+    ? "приём (маунтпоинт) :" + String((_src.push || {}).port || "?") + String((_src.push || {}).mount || "")
+    : (_src.url || "—");
   const enabledOuts = (cfg.outputs || []).filter((o) => o && o.enabled);
   // «Выход» в Stream Info — тот, что слушаем/анализируем (мониторинг)
   $("rpOutput").textContent = !enabledOuts.length
@@ -906,7 +925,10 @@ function renderDashboard() {
 
     const urls = document.createElement("div");
     urls.className = "scard-urls";
-    urls.appendChild(scardUrl("ВХОД", (st.source && st.source.url) || "—"));
+    const srcInfo = (st.source && st.source.mode) === "push"
+      ? "приём :" + String((st.source.push || {}).port || "?") + String((st.source.push || {}).mount || "")
+      : ((st.source && st.source.url) || "—");
+    urls.appendChild(scardUrl("ВХОД", srcInfo));
     urls.appendChild(scardUrl("ВЫХОД", outputUrlOf(st)));
 
     const chain = document.createElement("div");
@@ -947,6 +969,18 @@ function renderDashboard() {
       b.textContent = "BYPASS";
       meta.appendChild(b);
     }
+
+    // переключатель «Автостарт при загрузке» — прямо в карточке
+    const autoLbl = document.createElement("label");
+    autoLbl.className = "scard-autostart";
+    autoLbl.title = "Запускать поток автоматически при старте панели (рестарт хоста / Docker)";
+    const autoCb = document.createElement("input");
+    autoCb.type = "checkbox";
+    autoCb.checked = Boolean((st.autostart || {}).enabled);
+    autoLbl.append(autoCb, document.createTextNode("Автостарт"));
+    autoLbl.addEventListener("click", (e) => e.stopPropagation());
+    autoCb.addEventListener("change", () => setAutostart(st.id, autoCb.checked));
+    meta.appendChild(autoLbl);
 
     const actions = document.createElement("div");
     actions.className = "scard-actions";
@@ -1065,11 +1099,43 @@ $("rpOutputRow").addEventListener("click", () => {
 $("btnAddStation").addEventListener("click", async () => {
   const name = prompt("Имя новой станции:", "Радио " + (streamsDoc.streams.length + 1));
   if (name === null) return;
+  // Режим источника при создании: тянем по ссылке или принимаем поток
+  const isPush = confirm(
+    "Режим источника для новой станции:\n\n" +
+    "ОК — принимать поток (мы — маунтпоинт, как Icecast;\n" +
+    "внешний кодер шлёт поток к нам)\n\n" +
+    "Отмена — тянуть поток по ссылке (URL)");
+  // Для push сразу предлагаем первый свободный порт приёма (его можно
+  // изменить); порты push-станций уникальны — сервер тоже проверяет.
+  let pushPort;
+  if (isPush) {
+    const used = new Set((streamsDoc.streams || [])
+      .filter((s) => s.source && s.source.mode === "push")
+      .map((s) => Number((s.source.push || {}).port) || 0));
+    let suggested = 9501;
+    while (used.has(suggested)) suggested++;
+    const answer = prompt(
+      "Порт приёма потока (на него внешний кодер шлёт звук,\n" +
+      "например icecast://source:пароль@адрес:" + suggested + "/live):",
+      String(suggested));
+    if (answer === null) return; // отмена — не создаём станцию
+    const p = parseInt(answer.trim(), 10);
+    if (!Number.isInteger(p) || p < 1 || p > 65535) {
+      toast("Порт должен быть числом 1–65535", true);
+      return;
+    }
+    pushPort = p;
+  }
   try {
     const res = await fetch("/api/streams", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ name: name.trim() || undefined }),
+      body: JSON.stringify({
+        name: name.trim() || undefined,
+        source: isPush
+          ? { mode: "push", push: { port: pushPort } }
+          : { mode: "pull" },
+      }),
     });
     const data = await res.json();
     if (!data.ok) {
@@ -1180,6 +1246,25 @@ async function postJSON(url, body) {
     body: body ? JSON.stringify(body) : undefined,
   });
   return res.json();
+}
+
+/* Переключатель «Автостарт при загрузке» в карточке дашборда —
+   точечный PUT, не трогает остальную конфигурацию станции. */
+async function setAutostart(id, enabled) {
+  try {
+    const res = await fetch("/api/streams/" + encodeURIComponent(id), {
+      method: "PUT",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ autostart: { enabled } }),
+    });
+    const data = await res.json();
+    if (!data.ok) { toast(data.error || "Ошибка сохранения", true); return; }
+    const st = (streamsDoc.streams || []).find((s) => s.id === id);
+    if (st) st.autostart = { enabled };
+    toast(enabled ? "Автостарт включён: " + id : "Автостарт выключен: " + id);
+  } catch (e) {
+    toast("Ошибка сохранения автостарта", true);
+  }
 }
 
 async function saveSelected() {

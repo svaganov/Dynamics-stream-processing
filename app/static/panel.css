@@ -654,6 +654,10 @@ body[data-view="station"] .only-dashboard { display: none !important; }
 .scard-chain .arr { color: var(--text-dim); font-size: 10px; }
 .scard-meta { display: flex; gap: 12px; flex-wrap: wrap; color: var(--text-dim); font-size: 11px; }
 .scard-meta .bypass { color: var(--yellow); }
+.scard-autostart { display: inline-flex; align-items: center; gap: 5px; margin-left: auto;
+  cursor: pointer; color: var(--text-dim); user-select: none; }
+.scard-autostart:hover { color: var(--text); }
+.scard-autostart input { accent-color: var(--green, #2ecc71); width: 13px; height: 13px; cursor: pointer; }
 .scard-actions { display: flex; gap: 8px; margin-top: 2px; }
 .scard-actions .btn { padding: 7px 13px; font-size: 11.5px; margin: 0; }
 /* прослушка A/B — отдельная нижняя строка карточки */

@@ -52,6 +52,40 @@ def make_cfg(**overrides):
 
 
 class LiqGeneratorTest(unittest.TestCase):
+    def test_push_mode_generates_harbor_input(self):
+        # Push-станция: вход — input.harbor (мы — маунтпоинт, как Icecast),
+        # input.http в скрипте нет.
+        cfg = make_cfg(source={
+            "mode": "push", "url": "",
+            "push": {"port": 9501, "mount": "/live", "user": "source", "password": "pw"},
+        })
+        script = liq.generate_liq_script(cfg)
+        self.assertIn("input.harbor(", script)
+        self.assertNotIn("input.http(", script)
+        self.assertIn("port=9501", script)
+        self.assertIn('"/live"', script)
+        self.assertIn('settings.harbor.bind_addrs := ["0.0.0.0"]', script)
+
+    def test_pull_mode_generates_http_input(self):
+        # Pull-станция (и станция без mode): вход — input.http, harbor нет.
+        for source in ({"url": "http://h/s"},
+                       {"mode": "pull", "url": "http://h/s"}):
+            cfg = make_cfg(source=source)
+            script = liq.generate_liq_script(cfg)
+            self.assertIn("input.http(", script)
+            self.assertNotIn("input.harbor(", script)
+
+    def test_push_password_masked(self):
+        # Пароль push-входа маскируется в показываемой копии скрипта.
+        cfg = make_cfg(source={
+            "mode": "push",
+            "push": {"port": 9501, "mount": "/live", "user": "source", "password": "topsecret"},
+        })
+        script = liq.generate_liq_script(cfg)
+        masked = liq.mask_liq_script(script, cfg)
+        self.assertIn("topsecret", script)
+        self.assertNotIn("topsecret", masked)
+
     def test_full_chain_order_and_params(self):
         script = liq.generate_liq_script(make_cfg())
         # telnet-сервер управления поднят, усиление — интерактивная переменная

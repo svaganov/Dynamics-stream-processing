@@ -89,9 +89,19 @@ DEFAULT_STREAM_CONFIG = {
     # "liquidsoap" (миграция станций со старым engine=ffmpeg).
     "engine": "liquidsoap",
     "source": {
+        "mode": "pull",     # pull — тянем поток по URL; push — мы маунтпоинт
+                            # (как Icecast): внешний клиент шлёт поток к нам
         "url": "http://127.0.0.1:8000/input",
         "reconnect": True,
         "reconnect_delay_max": 5,
+        # push-режим (input.harbor воркера): внешний source-клиент подключается
+        # сюда, как к Icecast (SOURCE/PUT). Порт публикуется на хосте.
+        "push": {
+            "port": 9501,
+            "mount": "/live",
+            "user": "source",
+            "password": "hackme",
+        },
     },
     "fallback": {
         "enabled": False,   # резерв при обрыве входа: эфир не падает
@@ -159,6 +169,10 @@ DEFAULT_STREAM_CONFIG = {
     "autorestart": {
         "enabled": True,
         "delay": 5,         # сек
+    },
+    # Запускать станцию автоматически при старте панели (рестарт хоста/Docker)
+    "autostart": {
+        "enabled": False,
     },
 }
 
@@ -314,11 +328,39 @@ def _normalize_station(raw, fallback_id=None, fallback_name=None):
     # FFmpeg-движок (процесс на хосте) удалён, единственный тракт — воркер.
     station["engine"] = "liquidsoap"
 
+    # Источник: режим pull (тянем по URL) или push (мы — маунтпоинт,
+    # внешний клиент шлёт поток к нам, как к Icecast).
+    src = station.get("source") if isinstance(station.get("source"), dict) else {}
+    mode = str(src.get("mode") or "pull").strip().lower()
+    if mode not in ("pull", "push"):
+        mode = "pull"
+    push = src.get("push") if isinstance(src.get("push"), dict) else {}
+    try:
+        push_port = int(push.get("port", 9501))
+    except (TypeError, ValueError):
+        push_port = 9501
+    push_mount = "/" + str(push.get("mount") or "/live").strip().lstrip("/")
+    station["source"] = {
+        "mode": mode,
+        "url": str(src.get("url") or "").strip(),
+        "reconnect": bool(src.get("reconnect", True)),
+        "reconnect_delay_max": max(1, min(300, int(src.get("reconnect_delay_max", 5) or 5))),
+        "push": {
+            "port": max(1, min(65535, push_port)),
+            "mount": push_mount,
+            "user": str(push.get("user") or "source").strip() or "source",
+            "password": str(push.get("password") or ""),
+        },
+    }
+
     gain = station.get("gain") if isinstance(station.get("gain"), dict) else {}
     station["gain"] = {
         "enabled": bool(gain.get("enabled", False)),
         "db": max(-24.0, min(24.0, float(gain.get("db", 0.0) or 0.0))),
     }
+
+    autostart = station.get("autostart") if isinstance(station.get("autostart"), dict) else {}
+    station["autostart"] = {"enabled": bool(autostart.get("enabled", False))}
 
     # Выходы: миграция одиночных encoder/icecast старой модели в outputs[0].
     raw_outputs = raw.get("outputs")
@@ -454,6 +496,19 @@ def _validate_station_identity(station, current_id=None):
         raise ValueError("id станции может содержать латиницу, цифры, '-' и '_'")
 
     doc = _load_streams_unlocked()
+    src = station.get("source") or {}
+    if src.get("mode") == "push":
+        push_port = int((src.get("push") or {}).get("port", 0))
+        for other in doc["streams"]:
+            if current_id is not None and other["id"] == current_id:
+                continue
+            other_src = other.get("source") or {}
+            if other_src.get("mode") != "push":
+                continue
+            other_port = int((other_src.get("push") or {}).get("port", 0))
+            if other_port == push_port:
+                raise ValueError("push-порт {} уже используется станцией «{}»".format(
+                    push_port, other.get("name") or other["id"]))
     own_targets = set()
     for out in get_outputs(station):
         ice = out["icecast"]
@@ -701,7 +756,7 @@ def containerize_loopback(cfg):
         if isinstance(ice, dict) and str(ice.get("host", "")).lower() in LOOPBACK_HOSTS:
             ice["host"] = "host.docker.internal"
     source = cfg.get("source")
-    if source and source.get("url"):
+    if source and source.get("mode") != "push" and source.get("url"):
         source["url"] = _loopback_url_to_host_gateway(source["url"])
     fb = cfg.get("fallback")
     if isinstance(fb, dict) and fb.get("url"):
@@ -725,6 +780,18 @@ def _loopback_url_to_host_gateway(url):
         netloc += ":{}".format(parts.port)
     return urllib.parse.urlunsplit(
         (parts.scheme, netloc, parts.path, parts.query, parts.fragment))
+
+
+def _push_harbor_port(cfg):
+    """Внешний порт harbor, если станция в push-режиме (иначе None)."""
+    src = cfg.get("source") or {}
+    if src.get("mode") != "push":
+        return None
+    try:
+        port = int((src.get("push") or {}).get("port", 0))
+    except (TypeError, ValueError):
+        return None
+    return port if 1 <= port <= 65535 else None
 
 
 class DockerWorkerManager:
@@ -756,6 +823,7 @@ class DockerWorkerManager:
         # каждый опрос статуса (2 с) порождал пару «New client / disconnected»
         # в логе воркера и вымывал из него полезные строки.
         self._ice_sess = None  # (host, port, socket)
+        self._ice_cmd_lock = threading.Lock()  # сериализация telnet-обмена
         threading.Thread(target=self._watchdog, daemon=True).start()
 
     # ------------------------------------------------------------- logging
@@ -847,14 +915,21 @@ class DockerWorkerManager:
                 except Exception:
                     pass
             import docker
+            push_port = _push_harbor_port(cfg)
+            publish_ports = {}
+            if push_port:
+                # Push-станция принимает поток снаружи: порт harbor воркера
+                # публикуем на хосте (внешний клиент коннектится к хосту).
+                publish_ports["{}/tcp".format(push_port)] = ("0.0.0.0", push_port)
+                self.log("[panel] push-вход: приём потока на порту хоста {}"
+                         .format(push_port))
             if _PANEL_INSIDE_CONTAINER:
                 # Полная контейнеризация: скрипт воркер читает с общего named
                 # volume (тот же том, что смонтирован панели в каталог данных),
                 # telnet живой подстройки — по имени контейнера в общей сети,
                 # порты на хост не публикуются.
                 self._ensure_network(client)
-                container = client.containers.create(
-                    WORKER_IMAGE,
+                create_kwargs = dict(
                     name=self.container_name,
                     command=[script_path],
                     mounts=[docker.types.Mount(
@@ -865,6 +940,9 @@ class DockerWorkerManager:
                     extra_hosts={"host.docker.internal": "host-gateway"},
                     network=WORKER_NETWORK,
                 )
+                if publish_ports:
+                    create_kwargs["ports"] = publish_ports
+                container = client.containers.create(WORKER_IMAGE, **create_kwargs)
             else:
                 container = client.containers.create(
                     WORKER_IMAGE,
@@ -878,7 +956,8 @@ class DockerWorkerManager:
                     extra_hosts={"host.docker.internal": "host-gateway"},
                     # Telnet-сервер управления: на хосте доступен только с 127.0.0.1
                     # на случайном порту — панель находит его через Docker API.
-                    ports={"{}/tcp".format(liq.TELNET_PORT): ("127.0.0.1", None)},
+                    ports=dict(publish_ports, **{
+                        "{}/tcp".format(liq.TELNET_PORT): ("127.0.0.1", None)}),
                 )
             container.start()
         except Exception as exc:
@@ -901,7 +980,12 @@ class DockerWorkerManager:
         """Релей StreamTitle источника -> telnet воркера (см. metadata_relay)."""
         self._stop_relay()
         run_cfg = containerize_loopback(cfg)
-        source_url = str((run_cfg.get("source") or {}).get("url") or "").strip()
+        source = run_cfg.get("source") or {}
+        if source.get("mode") == "push":
+            # Push-режим: релей не нужен — метаданные приходят от source-
+            # клиента через harbor (in-stream ICY / icy метаданные).
+            return
+        source_url = str(source.get("url") or "").strip()
         if not source_url:
             return
         relay = metadata_relay.MetadataRelay(
@@ -1007,7 +1091,15 @@ class DockerWorkerManager:
         Одна сессия на время жизни контейнера: при опросе статуса каждые
         2 с отдельные подключения засыпали бы лог воркера строками
         «New client / Client disconnected». Сессия пересоздаётся при обрыве
-        (рестарт воркера, смена опубликованного порта)."""
+        (рестарт воркера, смена опубликованного порта).
+
+        Сессия одна на воркер, а читателей несколько (статус API, монитор,
+        опрос выходов) — весь обмен сериализуем _ice_cmd_lock, иначе ответы
+        соседних команд перемешиваются и статусы мигают."""
+        with self._ice_cmd_lock:
+            return self._ice_telnet_locked(command)
+
+    def _ice_telnet_locked(self, command):
         import socket
         with self.lock:
             sess = self._ice_sess
@@ -1106,10 +1198,14 @@ class DockerWorkerManager:
         except Exception:
             return None
         first = (out.strip().splitlines() or [""])[0].strip().lower()
-        if first.startswith("connected"):
+        # input.http: «connected <url>»; input.harbor (push):
+        # «source client connected from <ip>» при вещании, «no source client connected» — без
+        if (first.startswith("connected")
+                or first.startswith("on air")
+                or first.startswith("source client connected")):
             return True
         if first and "unknown command" not in first:
-            return False  # connecting/disconnected/buffering — входа нет
+            return False  # connecting/disconnected/buffering/off air — входа нет
         return None
 
     def adjust_gain(self, db):
@@ -2254,6 +2350,33 @@ def api_listen(which):
     return _listen_response(cfg, which, station_id)
 
 
+def _autostart_streams(doc):
+    """Автозапуск станций с включённым переключателем «Автостарт при загрузке».
+
+    Работает в фоне после старта панели: при перезагрузке хоста или рестарте
+    Docker поднимаем те потоки, которые оператор пометил автостартом.
+    Первые попытки могут упасть, пока Docker ещё поднимается, — ретраим."""
+    stations = [s for s in doc.get("streams", [])
+                if (s.get("autostart") or {}).get("enabled")]
+    if not stations:
+        return
+    time.sleep(3)  # дать Docker/entrypoint подняться
+    for st in stations:
+        cfg = station_runtime_config(st, doc["settings"])
+        for attempt in range(1, 4):
+            try:
+                ok, msg = get_manager(st["id"]).start(cfg)
+            except Exception as exc:  # noqa: BLE001 — автозапуск не должен ронять панель
+                ok, msg = False, str(exc)
+            if ok or "уже запущен" in msg:
+                print("[autostart] {}: запущен".format(st["id"]), flush=True)
+                break
+            print("[autostart] {}: попытка {}/3 — {}".format(st["id"], attempt, msg),
+                  flush=True)
+            if attempt < 3:
+                time.sleep(5)
+
+
 def main():
     host = os.environ.get("HOST", "127.0.0.1")
     port = int(os.environ.get("PORT", "8770"))
@@ -2264,6 +2387,7 @@ def main():
     print("  Мультипоточная обработка | панель управления")
     print("  Откройте в браузере: http://{}:{}".format(host, port))
     print("  Станций в реестре: {}".format(len(doc["streams"])))
+    threading.Thread(target=_autostart_streams, args=(doc,), daemon=True).start()
     if path:
         print("  FFmpeg: {} ({})".format(path, version or "версия не определена"))
     else:
