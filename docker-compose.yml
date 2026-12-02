@@ -24,7 +24,7 @@ services:
       dockerfile: app/Dockerfile
     # На чистой машине образ скачивается из GHCR; локальная сборка —
     # только явно: docker compose build / up -d --build
-    image: ghcr.io/svaganov/audio-panel:2.1
+    image: ghcr.io/svaganov/audio-panel:2.2
     pull_policy: missing
     ports:
       - "8770:8770"

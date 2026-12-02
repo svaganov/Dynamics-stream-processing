@@ -51,7 +51,7 @@ python app.py
 docker compose up -d --build
 ```
 
-Поднимается контейнер панели (`audio-panel:2.1`, порт 8770) — на чистой машине
+Поднимается контейнер панели (`audio-panel:2.2`, порт 8770) — на чистой машине
 нужен только Docker. Образ воркера `audio-worker:2.4.2` панель собирает сама
 при старте (entrypoint через docker.sock; отключается `WORKER_AUTO_BUILD=0`).
 Сами воркеры compose не запускает — панель создаёт по одному контейнеру
@@ -396,7 +396,7 @@ static/app.js        — логика мультипоточного интер�
 streams.json         — реестр станций (создаётся автоматически)
 requirements.txt     — зависимости Python (flask, docker)
 run.bat              — запуск в Windows
-Dockerfile           — образ панели audio-panel:2.1 (контекст сборки — корень репозитория)
+Dockerfile           — образ панели audio-panel:2.2 (контекст сборки — корень репозитория)
 ../worker/Dockerfile — образ воркера audio-worker:2.4.2 (Liquidsoap)
 ../docker-compose.yml— панель + сеть audiopanel_net + том panel-data (воркеры создаются панелью)
 ../tests/test_app.py — автотесты реестра, API и изоляции воркеров

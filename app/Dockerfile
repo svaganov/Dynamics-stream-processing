@@ -1,7 +1,7 @@
 # Панель управления (control plane): Flask + docker SDK + FFmpeg (подслушка A/B).
 # Оркестрирует воркеров через Docker API; аудиотракт станций — в воркерах.
 # ВАЖНО: контекст сборки — корень репозитория (нужен worker/ для автосборки):
-#   docker build -f app/Dockerfile -t audio-panel:2.1 .
+#   docker build -f app/Dockerfile -t audio-panel:2.2 .
 FROM python:3.12-slim
 
 LABEL org.opencontainers.image.title="audio-panel" \

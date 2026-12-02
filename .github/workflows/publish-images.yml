@@ -10,7 +10,7 @@ on:
       panel_tag:
         description: "Тег образа панели (audio-panel:<tag>)"
         required: true
-        default: "2.1"
+        default: "2.2"
       worker_tag:
         description: "Тег образа воркера (audio-worker:<tag>)"
         required: true
