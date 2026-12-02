@@ -16,6 +16,7 @@ import copy
 import json
 import os
 import re
+import secrets
 import shutil
 import socket
 import subprocess
@@ -25,12 +26,16 @@ import time
 import urllib.parse
 from collections import deque
 
-from flask import Flask, Response, jsonify, request, send_file, stream_with_context
+from flask import Flask, Response, jsonify, redirect, request, send_file, session, stream_with_context
+from werkzeug.security import check_password_hash, generate_password_hash
 
 BASE_DIR = os.path.dirname(os.path.abspath(__file__))
 LEGACY_CONFIG_PATH = os.environ.get("LEGACY_CONFIG_PATH") or os.path.join(BASE_DIR, "config.json")
 STREAMS_PATH = os.environ.get("STREAMS_PATH") or os.path.join(BASE_DIR, "streams.json")
 INDEX_PATH = os.path.join(BASE_DIR, "static", "index.html")
+# Учётные записи и секрет сессий — рядом с реестром станций (том panel-data
+# в контейнерном варианте), чтобы переживать обновления образов.
+AUTH_PATH = os.environ.get("AUTH_PATH") or os.path.join(os.path.dirname(STREAMS_PATH) or BASE_DIR, "auth.json")
 
 # Этап 2: воркеры Liquidsoap в Docker-контейнерах. Рантайм-скрипты станций
 # лежат в WORKER_RUNTIME_DIR — путь должен быть виден демону Docker
@@ -182,7 +187,97 @@ DEFAULT_SETTINGS = {
 
 STATION_ID_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$")
 
-app = Flask(__name__, static_folder="static", static_url_path="/static")
+app = Flask(__name__, static_folder=os.path.join(BASE_DIR, "static"), static_url_path="/static")
+# Стартовый ключ сессии — до первого чтения auth.json (секрет из тома
+# подхватывается в _ensure_session_secret). Без ключа на старте Flask отдаёт
+# NullSession и любая работа с сессией падает.
+app.secret_key = secrets.token_hex(32)
+
+# ------------------------------------------------------------- auth ---
+
+_auth_lock = threading.RLock()
+
+# Стартовые учётные записи (admin — полный доступ, user — только просмотр).
+# Пароли хранятся только хэшами; пока хоть у одного пользователя пароль
+# совпадает со стартовым, UI показывает баннер «смените пароли». Свои пароли
+# до первого запуска можно задать env ADMIN_PASSWORD / USER_PASSWORD —
+# берутся только при создании auth.json.
+
+
+def _env_or_default_password(env_name, default):
+    return os.environ.get(env_name) or default
+
+
+def _fresh_auth_doc():
+    return {
+        "secret": secrets.token_hex(32),
+        "default_passwords": True,
+        "users": {
+            username: {
+                "password_hash": generate_password_hash(
+                    _env_or_default_password(env, password)),
+                "role": role,
+            }
+            # Стартовые пароли — минимум 6 символов: их же проверяет
+            # ограничение длины при смене, чтобы можно было вернуть дефолт.
+            for username, password, env, role in (
+                ("admin", "admin123", "ADMIN_PASSWORD", "admin"),
+                ("user", "user123", "USER_PASSWORD", "viewer"),
+            )
+        },
+    }
+
+
+def _load_auth():
+    """auth.json: пользователи, роли и секрет сессий. Создаётся при первом старте."""
+    with _auth_lock:
+        if os.path.exists(AUTH_PATH):
+            try:
+                doc = _read_json(AUTH_PATH)
+                if isinstance(doc, dict) and isinstance(doc.get("users"), dict):
+                    doc.setdefault("secret", secrets.token_hex(32))
+                    doc.setdefault("default_passwords", False)
+                    return doc
+            except (OSError, ValueError):
+                pass
+            # Повреждённый auth.json не роняем панель: пересоздаём.
+        doc = _fresh_auth_doc()
+        try:
+            _write_json_atomic(AUTH_PATH, doc)
+        except OSError:
+            # Файл недоступен — работаем в памяти (сессии до первого рестарта).
+            pass
+        return doc
+
+
+def _save_auth(doc):
+    with _auth_lock:
+        _write_json_atomic(AUTH_PATH, doc)
+
+
+def current_username():
+    return session.get("username")
+
+
+def current_role():
+    return session.get("role")
+
+
+_secret_loaded = False
+
+
+def _ensure_session_secret():
+    """Секрет сессии из тома panel-data: сессии переживают рестарт панели.
+
+    Вызывается из before_request — ДО открытия сессии Flask (иначе в контекст
+    запроса попадёт NullSession, который нельзя ни записать, ни прочитать)."""
+    global _secret_loaded
+    if _secret_loaded:
+        return
+    secret = _load_auth().get("secret")
+    if secret:
+        app.secret_key = secret
+    _secret_loaded = True
 
 # Частоты полос графического эквалайзера (Гц)
 EQ_FREQS = [31, 62, 125, 250, 500, 1000, 2000, 4000, 8000, 16000]
@@ -1724,6 +1819,164 @@ def _station_config_or_404(station_id):
         return runtime_config_for_station(station_id)
     except KeyError:
         return None
+
+
+LOGIN_PAGE = """<!DOCTYPE html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Вход · Аудиопроцессор</title>
+<style>
+  body { margin: 0; min-height: 100vh; display: flex; align-items: center;
+         justify-content: center; background: #0b0e14; color: #f5f6f8;
+         font-family: "Inter", "Segoe UI", system-ui, sans-serif; }
+  .box { width: 320px; padding: 32px; background: #12161f; border: 1px solid #232838;
+         border-radius: 14px; box-shadow: 0 12px 40px rgba(0,0,0,.45); }
+  h1 { margin: 0 0 6px; font-size: 20px; }
+  .sub { color: #6e6e75; font-size: 12.5px; margin-bottom: 20px; }
+  label { display: block; font-size: 12px; color: #9aa0ab; margin: 12px 0 4px; }
+  input { width: 100%; box-sizing: border-box; padding: 9px 11px; border-radius: 8px;
+          border: 1px solid #2a3040; background: #0d1119; color: #f5f6f8;
+          font-size: 14px; outline: none; }
+  input:focus { border-color: #6aa4ff; }
+  button { margin-top: 18px; width: 100%; padding: 10px; border: 0; border-radius: 8px;
+           background: #6aa4ff; color: #0b0e14; font-weight: 700; font-size: 14px;
+           cursor: pointer; }
+  .err { margin-top: 14px; padding: 9px 11px; border-radius: 8px; font-size: 12.5px;
+         background: rgba(255, 82, 82, .12); border: 1px solid rgba(255, 82, 82, .4);
+         color: #ff8585; }
+  .hint { margin-top: 16px; color: #555c68; font-size: 11.5px; line-height: 1.5; }
+</style>
+</head>
+<body>
+  <form class="box" method="post" action="/login">
+    <h1>Аудиопроцессор</h1>
+    <div class="sub">Вход в панель управления</div>
+    <label for="u">Пользователь</label>
+    <input id="u" name="username" autocomplete="username" autofocus required>
+    <label for="p">Пароль</label>
+    <input id="p" name="password" type="password" autocomplete="current-password" required>
+    <button type="submit">Войти</button>
+    __ERROR__
+    <div class="hint">Стартовые учётные записи: <b>admin</b> (полный доступ)
+      и <b>user</b> (только просмотр). Стартовые пароли:
+      <b>admin123</b> и <b>user123</b> — смените их после первого входа.</div>
+  </form>
+</body>
+</html>
+"""
+
+
+@app.route("/login", methods=["GET", "POST"])
+def login():
+    _ensure_session_secret()
+    if request.method == "GET":
+        if current_username():
+            return redirect("/")
+        err = ""
+        if request.args.get("error"):
+            err = '<div class="err">Неверный логин или пароль</div>'
+        return Response(LOGIN_PAGE.replace("__ERROR__", err),
+                        mimetype="text/html; charset=utf-8")
+
+    # POST: форма (urlencoded) или JSON (UI/скрипты)
+    if request.is_json:
+        body = request.get_json(silent=True) or {}
+        username = str(body.get("username") or "")
+        password = str(body.get("password") or "")
+    else:
+        username = request.form.get("username", "")
+        password = request.form.get("password", "")
+    auth = _load_auth()
+    record = (auth.get("users") or {}).get(username)
+    if record is None or not check_password_hash(record.get("password_hash", ""), password):
+        if request.is_json or request.accept_mimetypes.best == "application/json":
+            return jsonify({"ok": False, "error": "неверный логин или пароль"}), 401
+        return redirect("/login?error=1")
+    session.clear()
+    session["username"] = username
+    session["role"] = record.get("role", "viewer")
+    session.permanent = True
+    if request.is_json or "application/json" in request.headers.get("Accept", ""):
+        return jsonify({"ok": True, "username": username, "role": session["role"]})
+    return redirect("/")
+
+
+@app.route("/logout", methods=["POST"])
+def logout():
+    session.clear()
+    return redirect("/login")
+
+
+@app.route("/api/me")
+def api_me():
+    auth = _load_auth()
+    return jsonify({
+        "ok": True,
+        "username": current_username(),
+        "role": current_role(),
+        "default_passwords": bool(auth.get("default_passwords")),
+    })
+
+
+@app.route("/api/me/password", methods=["POST"])
+def api_change_password():
+    body = request.get_json(silent=True) or {}
+    old = str(body.get("old_password") or "")
+    new = str(body.get("new_password") or "")
+    if len(new) < 6:
+        return jsonify({"ok": False, "error": "новый пароль — минимум 6 символов"}), 400
+    auth = _load_auth()
+    record = auth["users"].get(current_username())
+    if record is None or not check_password_hash(record.get("password_hash", ""), old):
+        return jsonify({"ok": False, "error": "текущий пароль неверен"}), 400
+    record["password_hash"] = generate_password_hash(new)
+    # баннер гаснет, когда стартовые пароли сменили все
+    default_by_role = {"admin": "admin123", "viewer": "user123"}
+    auth["default_passwords"] = any(
+        check_password_hash(u.get("password_hash", ""), default_by_role.get(u.get("role"), "user123"))
+        for u in auth["users"].values())
+    _save_auth(auth)
+    return jsonify({"ok": True})
+
+
+@app.after_request
+def _revalidate_static(resp):
+    """Кэш: только повторная проверка, без хранения.
+
+    Иначе браузер держит старый index.html/app.js между обновлениями
+    панели и пользователь видит зависший интерфейс. Ревизии в query
+    (?v=N) остаются для сброса кэша статики принудительно."""
+    resp.headers["Cache-Control"] = "no-cache, must-revalidate"
+    return resp
+
+
+@app.before_request
+def _guard_panel_page():
+    """Единая точка контроля доступа.
+
+    - /login и /static открыты всем;
+    - страница панели и /api/* — только вошедшим (иначе редирект на /login
+      или 401 для API);
+    - изменяющие операции (POST/PUT/DELETE) — только администратору (403);
+      исключение — смена собственного пароля.
+    Покрытие централизованное: новый изменяющий маршрут защищается сам."""
+    if request.path == "/login" or request.path.startswith("/static/"):
+        return None
+    _ensure_session_secret()
+    if not current_username():
+        if request.path == "/":
+            return redirect("/login")
+        if request.path.startswith("/api/"):
+            return jsonify({"ok": False, "error": "требуется вход"}), 401
+        return None
+    if request.method in ("POST", "PUT", "DELETE", "PATCH") \
+            and request.path.startswith("/api/") \
+            and request.path != "/api/me/password":
+        if current_role() != "admin":
+            return jsonify({"ok": False, "error": "только для администратора"}), 403
+    return None
 
 
 @app.route("/")

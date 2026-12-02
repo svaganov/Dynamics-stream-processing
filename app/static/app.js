@@ -2,6 +2,145 @@
 
 const $ = (id) => document.getElementById(id);
 
+/* ---------- авторизация ---------- */
+
+let currentUser = null; // {username, role, default_passwords}
+
+function isViewer() {
+  return Boolean(currentUser) && currentUser.role !== "admin";
+}
+
+/* Защита от случайных изменений в режиме просмотра: все изменяющие
+   обращения к API блокируем на клиенте (сервер всё равно ответит 403).
+   Смена собственного пароля — исключение: доступна любому вошедшему. */
+const _origFetch = window.fetch;
+window.fetch = async (url, opts = {}) => {
+  const method = (opts.method || "GET").toUpperCase();
+  const apiUrl = String(url);
+  if (isViewer() && !["GET", "HEAD", "OPTIONS"].includes(method)
+      && apiUrl.startsWith("/api/") && apiUrl !== "/api/me/password") {
+    toast("Режим просмотра: изменения доступны только администратору", true);
+    return new Response(JSON.stringify({ ok: false, error: "только для администратора" }),
+      { status: 403, headers: { "Content-Type": "application/json" } });
+  }
+  return _origFetch(url, opts);
+};
+
+async function bootAuth() {
+  const res = await fetch("/api/me");
+  if (res.status === 401) { location.href = "/login"; return null; }
+  if (!res.ok) throw new Error("auth check failed");
+  currentUser = await res.json();
+  applyAuthUI();
+  return currentUser;
+}
+
+function applyAuthUI() {
+  $("userChip").textContent = currentUser.username
+    + (currentUser.role === "admin" ? " · админ" : " · просмотр");
+  $("userMenuBtn").title = "Пользователь: " + currentUser.username;
+  $("authBanner").style.display =
+    (currentUser.role === "admin" && currentUser.default_passwords) ? "" : "none";
+  if (isViewer()) {
+    document.body.classList.add("viewer");
+    // статичные контролы — блокируем сразу; карточки — при рендере
+    for (const id of ["btnSave", "btnStart", "btnRestart", "btnStop",
+                      "btnAddStation", "btnDeleteStation", "btnImportSettings"]) {
+      const el = $(id);
+      if (el) el.disabled = true;
+    }
+    const bypass = $("bypass");
+    if (bypass) bypass.disabled = true;
+  }
+}
+
+function openPwdModal() {
+  $("pwdOld").value = "";
+  $("pwdNew").value = "";
+  $("pwdModal").hidden = false;
+  $("pwdOld").focus();
+}
+
+function closeUserDropdown() {
+  $("userDropdown").hidden = true;
+  $("userMenu").classList.remove("open");
+}
+
+$("userMenuBtn").addEventListener("click", (e) => {
+  e.stopPropagation();
+  const dd = $("userDropdown");
+  dd.hidden = !dd.hidden;
+  $("userMenu").classList.toggle("open", !dd.hidden);
+});
+document.addEventListener("click", (e) => {
+  if (!$("userMenu").contains(e.target)) closeUserDropdown();
+});
+document.addEventListener("keydown", (e) => {
+  if (e.key === "Escape") closeUserDropdown();
+});
+
+$("btnChangePwd").addEventListener("click", () => { closeUserDropdown(); openPwdModal(); });
+$("btnLogout").addEventListener("click", () => { closeUserDropdown(); });
+$("bannerChangePwd").addEventListener("click", openPwdModal);
+$("pwdCancel").addEventListener("click", () => { $("pwdModal").hidden = true; });
+$("pwdModal").addEventListener("click", (e) => {
+  if (e.target === $("pwdModal")) $("pwdModal").hidden = true;
+});
+async function submitPasswordChange() {
+  const btn = $("pwdSave");
+  btn.disabled = true;
+  try {
+    const data = await postJSON("/api/me/password", {
+      old_password: $("pwdOld").value,
+      new_password: $("pwdNew").value,
+    });
+    if (!data.ok) { toast(data.error || "Не удалось сменить пароль", true); return; }
+    $("pwdModal").hidden = true;
+    $("pwdOld").value = "";
+    $("pwdNew").value = "";
+    toast("Пароль изменён");
+    // баннер гасим, если стартовые пароли сменили все
+    const me = await (await fetch("/api/me")).json();
+    currentUser.default_passwords = me.default_passwords;
+    $("authBanner").style.display =
+      (currentUser.role === "admin" && me.default_passwords) ? "" : "none";
+  } catch (err) {
+    toast("Ошибка смены пароля: " + (err && err.message ? err.message : err), true);
+  } finally {
+    btn.disabled = false;
+  }
+}
+
+$("pwdSave").addEventListener("click", submitPasswordChange);
+$("pwdModal").addEventListener("keydown", (e) => {
+  if (e.key === "Escape") { $("pwdModal").hidden = true; return; }
+  if (e.key === "Enter" && e.target.matches("input") && !$("pwdSave").disabled) {
+    e.preventDefault();
+    submitPasswordChange();
+  }
+});
+
+$("btnLogout").addEventListener("click", async () => {
+  await fetch("/logout", { method: "POST" });
+  location.href = "/login";
+});
+
+/* Режим просмотра: переключатели/селекты/поля форм не даём менять
+   (fetch-гард ниже всё равно отсёк бы запрос, но так честнее для UI:
+   значение остаётся прежним). Клавиши прослушки (A/B) не трогаем. */
+document.addEventListener("change", (e) => {
+  if (!isViewer()) return;
+  const t = e.target;
+  if (t.matches && t.matches("input, select") && !t.closest(".listen-row")
+      && t.id !== "autoscroll" && t.id !== "importFile") {
+    e.preventDefault();
+    toast("Режим просмотра: изменения доступны только администратору", true);
+    const st = selectedDraftOrStation();
+    if (st) fillForm(st);
+  }
+}, true);
+
+
 /* ---------- tabs ---------- */
 
 const TABS = ["processing", "output", "system"];
@@ -767,7 +906,7 @@ function updateStationHeader() {
 
 $("stName").addEventListener("click", () => {
   const station = selectedStation();
-  if (!station || $("stNameEdit")) return;
+  if (!station || $("stNameEdit") || isViewer()) return;
   const span = $("stName");
   const input = document.createElement("input");
   input.id = "stNameEdit";
@@ -860,6 +999,7 @@ function scardBtn(cls, label, act, id) {
   const b = document.createElement("button");
   b.className = cls;
   b.textContent = label;
+  b.disabled = isViewer();
   b.dataset.act = act;
   b.addEventListener("click", (e) => {
     e.stopPropagation(); // кнопка не должна проваливать в страницу станции
@@ -978,6 +1118,7 @@ function renderDashboard() {
     const autoCb = document.createElement("input");
     autoCb.type = "checkbox";
     autoCb.checked = Boolean((st.autostart || {}).enabled);
+    autoCb.disabled = isViewer();
     autoLbl.append(autoCb, document.createTextNode("Автостарт"));
     autoLbl.addEventListener("click", (e) => e.stopPropagation());
     autoCb.addEventListener("change", () => setAutostart(st.id, autoCb.checked));
@@ -1851,6 +1992,8 @@ document.querySelectorAll('.field input[type="range"], .listen-row input[type="r
 
 (async () => {
   try {
+    const me = await bootAuth();
+    if (!me) return; // аноним — ушли на /login
     await loadStreams();
   } catch (e) {
     toast("Не удалось загрузить реестр станций", true);

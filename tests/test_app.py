@@ -180,9 +180,13 @@ class PanelApiTest(unittest.TestCase):
         self.tmp_path = Path(self.tmp.name)
         panel.STREAMS_PATH = str(self.tmp_path / "streams.json")
         panel.LEGACY_CONFIG_PATH = str(self.tmp_path / "config.json")
+        panel.AUTH_PATH = str(self.tmp_path / "auth.json")
         panel._managers.clear()
         panel.app.config["TESTING"] = True
         self.client = panel.app.test_client()
+        # API закрыт авторизацией: все тесты работают от админа
+        res = self.client.post("/login", json={"username": "admin", "password": "admin123"})
+        self.assertEqual(res.status_code, 200, res.get_json())
         self.fake_ffmpeg = self.tmp_path / ("ffmpeg.exe" if os.name == "nt" else "ffmpeg")
         self.fake_ffmpeg.write_text("fake", encoding="ascii")
         # Исходный реестр с одной станцией station-1 — большинство тестов

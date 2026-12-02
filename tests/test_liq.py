@@ -392,10 +392,14 @@ class EngineDispatchTest(unittest.TestCase):
         self.tmp_path = Path(self.tmp.name)
         panel.STREAMS_PATH = str(self.tmp_path / "streams.json")
         panel.LEGACY_CONFIG_PATH = str(self.tmp_path / "config.json")
+        panel.AUTH_PATH = str(self.tmp_path / "auth.json")
         panel.RUNTIME_DIR = str(self.tmp_path / "runtime")
         panel._managers.clear()
         panel.app.config["TESTING"] = True
         self.client = panel.app.test_client()
+        # API закрыт авторизацией — работаем от админа
+        res = self.client.post("/login", json={"username": "admin", "password": "admin123"})
+        self.assertEqual(res.status_code, 200, res.get_json())
 
     def tearDown(self):
         panel._managers.clear()
