@@ -7,7 +7,7 @@
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;600;700;800&family=JetBrains+Mono:wght@400;500;700&display=swap" rel="stylesheet">
-<link rel="stylesheet" href="/static/panel.css?v=8">
+<link rel="stylesheet" href="/static/panel.css?v=9">
 </head>
 <body data-view="dashboard">
 
@@ -51,11 +51,6 @@
         <path d="M4.8 19.4c1.6-3 4-4.6 7.2-4.6s5.6 1.6 7.2 4.6"></path>
       </svg>
     </button>
-    <div class="user-dropdown" id="userDropdown" hidden>
-      <div class="user-dropdown-name" id="userChip"></div>
-      <button class="user-dropdown-item" id="btnChangePwd" type="button">Сменить пароль</button>
-      <button class="user-dropdown-item danger" id="btnLogout" type="button">Выйти</button>
-    </div>
   </div>
 
   <button class="btn primary only-station" id="btnStart">▶ Старт</button>
@@ -70,6 +65,14 @@
 </div>
 
 <!-- Модальное окно смены пароля -->
+<!-- Вне шапки: backdrop-filter шапки делает её containing block для
+     fixed-потомков, а overflow-x шапки обрезал бы выпадающий блок -->
+<div class="user-dropdown" id="userDropdown" hidden>
+  <div class="user-dropdown-name" id="userChip"></div>
+  <button class="user-dropdown-item" id="btnChangePwd" type="button">Сменить пароль</button>
+  <button class="user-dropdown-item danger" id="btnLogout" type="button">Выйти</button>
+</div>
+
 <div class="modal-overlay" id="pwdModal" hidden>
   <div class="modal">
     <h3>Смена пароля</h3>
@@ -447,6 +450,6 @@
 
 <div class="toast" id="toast"></div>
 
-<script src="/static/app.js?v=20"></script>
+<script src="/static/app.js?v=21"></script>
 </body>
 </html>

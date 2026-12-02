@@ -833,6 +833,60 @@ class PanelApiTest(unittest.TestCase):
         self.assertEqual(st["source"]["push"]["user"], "source")
         self.assertEqual(st["source"]["push"]["password"], "pw")
 
+    def test_source_push_monitor_port_normalized(self):
+        # monitor_port по умолчанию = push-порт + 1000; явное значение хранится.
+        res = self.client.post("/api/streams", json={
+            "id": "mon-1",
+            "source": {"mode": "push", "push": {"port": 9700}},
+        })
+        self.assertEqual(res.status_code, 201, res.get_json())
+        self.assertEqual(res.get_json()["station"]["source"]["push"]["monitor_port"], 10700)
+        res = self.client.post("/api/streams", json={
+            "id": "mon-2",
+            "source": {"mode": "push", "push": {"port": 9701, "monitor_port": 15555}},
+        })
+        self.assertEqual(res.status_code, 201, res.get_json())
+        self.assertEqual(res.get_json()["station"]["source"]["push"]["monitor_port"], 15555)
+
+    def test_push_monitor_port_clash_rejected(self):
+        # Монитор одной станции не должен пересекаться ни с чужим монитором,
+        # ни с чужим push-портом (оба порта заняты одним контейнером).
+        self.client.post("/api/streams", json={
+            "id": "pm-1",
+            "source": {"mode": "push", "push": {"port": 9800}},
+        })
+        # monitor pm-2 (9801+1000=10800) не пересекается — ок
+        res = self.client.post("/api/streams", json={
+            "id": "pm-2",
+            "source": {"mode": "push", "push": {"port": 9801}},
+        })
+        self.assertEqual(res.status_code, 201, res.get_json())
+        # монитор pm-3 = 10800 — занят монитором pm-2
+        res = self.client.post("/api/streams", json={
+            "id": "pm-3",
+            "source": {"mode": "push", "push": {"port": 9802, "monitor_port": 10800}},
+        })
+        self.assertEqual(res.status_code, 409)
+        # push-порт pm-4 = 10800 — тоже занят монитором pm-2
+        res = self.client.post("/api/streams", json={
+            "id": "pm-4",
+            "source": {"mode": "push", "push": {"port": 10800}},
+        })
+        self.assertEqual(res.status_code, 409)
+
+    def test_input_monitor_url_helper(self):
+        # URL монитора входа: loopback на хосте (панель вне контейнера).
+        cfg = {"source": {"mode": "push", "push": {"port": 9501}}}
+        self.assertEqual(panel._input_monitor_url(cfg, "push-1"),
+                         "http://127.0.0.1:10501/input-monitor")
+        # явный monitor_port
+        cfg = {"source": {"mode": "push",
+                          "push": {"port": 9501, "monitor_port": 15000}}}
+        self.assertEqual(panel._input_monitor_url(cfg, "push-1"),
+                         "http://127.0.0.1:15000/input-monitor")
+        # pull-станция монитора не имеет
+        self.assertEqual(panel._input_monitor_url({"source": {"mode": "pull"}}, "x"), "")
+
     def test_source_push_port_must_be_unique(self):
         # Две push-станции на одном порту — конфликт 409.
         res = self.client.post("/api/streams", json={

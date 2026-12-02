@@ -99,8 +99,10 @@ header .spacer { flex: 1; }
   background: rgba(255, 255, 255, 0.03); transition: color .15s, border-color .15s;
 }
 .user-menu-btn:hover, .user-menu.open .user-menu-btn { color: var(--text); border-color: var(--accent); }
+/* fixed: координаты выставляет JS от кнопки; иначе overflow шапки
+   (overflow-x: auto для одной строки) отсекает выпадающее меню */
 .user-dropdown {
-  position: absolute; right: 0; top: calc(100% + 8px); min-width: 190px;
+  position: fixed; min-width: 190px;
   padding: 6px; border-radius: 12px; z-index: 120;
   background: #12161f; border: 1px solid #232838;
   box-shadow: 0 12px 40px rgba(0, 0, 0, 0.5);

@@ -106,6 +106,9 @@ DEFAULT_STREAM_CONFIG = {
             "mount": "/live",
             "user": "source",
             "password": "hackme",
+            # 0 — авто (порт приёма + 1000): HTTP-раздатчик копии входа
+            # для подслушки «Вход» в push-режиме
+            "monitor_port": 0,
         },
     },
     "fallback": {
@@ -438,16 +441,23 @@ def _normalize_station(raw, fallback_id=None, fallback_name=None):
     except (TypeError, ValueError):
         push_port = 9501
     push_mount = "/" + str(push.get("mount") or "/live").strip().lstrip("/")
+    push_port = max(1, min(65535, push_port))
+    try:
+        monitor_port = int(push.get("monitor_port") or (push_port + 1000))
+    except (TypeError, ValueError):
+        monitor_port = push_port + 1000
     station["source"] = {
         "mode": mode,
         "url": str(src.get("url") or "").strip(),
         "reconnect": bool(src.get("reconnect", True)),
         "reconnect_delay_max": max(1, min(300, int(src.get("reconnect_delay_max", 5) or 5))),
         "push": {
-            "port": max(1, min(65535, push_port)),
+            "port": push_port,
             "mount": push_mount,
             "user": str(push.get("user") or "source").strip() or "source",
             "password": str(push.get("password") or ""),
+            # встроенный HTTP-раздатчик копии входа (подслушка «Вход»)
+            "monitor_port": max(1, min(65535, monitor_port)),
         },
     }
 
@@ -590,17 +600,23 @@ def _validate_station_identity(station, current_id=None):
     doc = _load_streams_unlocked()
     src = station.get("source") or {}
     if src.get("mode") == "push":
-        push_port = int((src.get("push") or {}).get("port", 0))
+        push = src.get("push") or {}
+        used = {int(push.get("port", 0)),
+                int(push.get("monitor_port") or (int(push.get("port", 0)) + 1000))}
         for other in doc["streams"]:
             if current_id is not None and other["id"] == current_id:
                 continue
             other_src = other.get("source") or {}
             if other_src.get("mode") != "push":
                 continue
-            other_port = int((other_src.get("push") or {}).get("port", 0))
-            if other_port == push_port:
-                raise ValueError("push-порт {} уже используется станцией «{}»".format(
-                    push_port, other.get("name") or other["id"]))
+            other_push = other_src.get("push") or {}
+            other_port = int(other_push.get("port", 0))
+            other_used = {other_port, int(other_push.get("monitor_port") or (other_port + 1000))}
+            clash = used & other_used
+            if clash:
+                raise ValueError(
+                    "push-порт/порт монитора {} уже используется станцией «{}»".format(
+                        sorted(clash)[0], other.get("name") or other["id"]))
     own_targets = set()
     for out in get_outputs(station):
         ice = out["icecast"]
@@ -886,6 +902,22 @@ def _push_harbor_port(cfg):
     return port if 1 <= port <= 65535 else None
 
 
+def _push_monitor_port(cfg):
+    """Порт HTTP-монитора входа (output.harbor воркера) в push-режиме."""
+    src = cfg.get("source") or {}
+    if src.get("mode") != "push":
+        return None
+    push = src.get("push") or {}
+    try:
+        port = int(push.get("monitor_port") or 0)
+    except (TypeError, ValueError):
+        port = 0
+    if not port:
+        base = _push_harbor_port(cfg) or 9501
+        port = base + 1000
+    return port if 1 <= port <= 65535 else None
+
+
 class DockerWorkerManager:
     """Менеджер станции: один Docker-контейнер с Liquidsoap-воркером на станцию.
 
@@ -1013,6 +1045,12 @@ class DockerWorkerManager:
                 # Push-станция принимает поток снаружи: порт harbor воркера
                 # публикуем на хосте (внешний клиент коннектится к хосту).
                 publish_ports["{}/tcp".format(push_port)] = ("0.0.0.0", push_port)
+                # Монитор входа: на хосте нужен в режиме «панель НЕ в
+                # контейнере» (там панель ходит на 127.0.0.1:порт); в полной
+                # контейнеризации панель ходит по имени воркера в общей сети.
+                monitor_port = _push_monitor_port(cfg)
+                if monitor_port:
+                    publish_ports["{}/tcp".format(monitor_port)] =                         ("0.0.0.0", monitor_port)
                 self.log("[panel] push-вход: приём потока на порту хоста {}"
                          .format(push_port))
             if _PANEL_INSIDE_CONTAINER:
@@ -1973,7 +2011,8 @@ def _guard_panel_page():
         return None
     if request.method in ("POST", "PUT", "DELETE", "PATCH") \
             and request.path.startswith("/api/") \
-            and request.path != "/api/me/password":
+            and request.path != "/api/me/password" \
+            and not request.path.endswith("/command"):
         if current_role() != "admin":
             return jsonify({"ok": False, "error": "только для администратора"}), 403
     return None
@@ -2506,14 +2545,36 @@ def _output_stream_url(cfg, output=None):
     return url
 
 
+def _input_monitor_url(cfg, station_id):
+    """URL HTTP-монитора входа (output.harbor воркера) для push-станции.
+
+    Полной контейнеризацией пользуемся именем воркера в общей сети;
+    хостовый запуск панели — loopback с опубликованным портом."""
+    port = _push_monitor_port(cfg)
+    if not port:
+        return ""
+    if _PANEL_INSIDE_CONTAINER:
+        safe = re.sub(r"[^A-Za-z0-9_.-]", "-", str(station_id or "station"))
+        return "http://audio-worker-{}:{}/input-monitor".format(safe, port)
+    return "http://127.0.0.1:{}/input-monitor".format(port)
+
+
 def _listen_response(cfg, which, station_id=None):
     """Мониторинговый MP3-поток для прослушки в браузере (A/B вход/выход)."""
     if which == "input":
-        url = cfg["source"]["url"]
-        reconnect = cfg["source"].get("reconnect")
-        delay_max = cfg["source"].get("reconnect_delay_max", 5)
-        if _PANEL_INSIDE_CONTAINER:
-            url = _loopback_url_to_host_gateway(url)
+        if (cfg.get("source") or {}).get("mode") == "push":
+            # В push-режиме источник шлёт поток НА нас: читать source.url
+            # нечего — снимаем сигнал с встроенного монитора входа воркера.
+            url = _input_monitor_url(cfg, station_id)
+            if not url:
+                return jsonify({"ok": False, "error": "нет порта монитора"}), 500
+            reconnect, delay_max = False, 5
+        else:
+            url = cfg["source"]["url"]
+            reconnect = cfg["source"].get("reconnect")
+            delay_max = cfg["source"].get("reconnect_delay_max", 5)
+            if _PANEL_INSIDE_CONTAINER:
+                url = _loopback_url_to_host_gateway(url)
     elif which == "output":
         url = _output_stream_url(cfg)
         reconnect, delay_max = False, 5

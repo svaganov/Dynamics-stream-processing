@@ -18,7 +18,8 @@ window.fetch = async (url, opts = {}) => {
   const method = (opts.method || "GET").toUpperCase();
   const apiUrl = String(url);
   if (isViewer() && !["GET", "HEAD", "OPTIONS"].includes(method)
-      && apiUrl.startsWith("/api/") && apiUrl !== "/api/me/password") {
+      && apiUrl.startsWith("/api/") && apiUrl !== "/api/me/password"
+      && !apiUrl.endsWith("/command")) {
     toast("Режим просмотра: изменения доступны только администратору", true);
     return new Response(JSON.stringify({ ok: false, error: "только для администратора" }),
       { status: 403, headers: { "Content-Type": "application/json" } });
@@ -66,12 +67,29 @@ function closeUserDropdown() {
   $("userMenu").classList.remove("open");
 }
 
-$("userMenuBtn").addEventListener("click", (e) => {
-  e.stopPropagation();
+/* Меню — position: fixed: встаем правым краем под кнопкой. Шапка с
+   overflow-x: auto иначе отсекала бы выпадающий блок. */
+function positionUserDropdown() {
+  const dd = $("userDropdown");
+  if (dd.hidden) return;
+  const r = $("userMenuBtn").getBoundingClientRect();
+  dd.style.left = Math.max(8, r.right - dd.offsetWidth) + "px";
+  dd.style.top = (r.bottom + 8) + "px";
+}
+
+function toggleUserDropdown() {
   const dd = $("userDropdown");
   dd.hidden = !dd.hidden;
   $("userMenu").classList.toggle("open", !dd.hidden);
+  positionUserDropdown();
+}
+
+$("userMenuBtn").addEventListener("click", (e) => {
+  e.stopPropagation();
+  toggleUserDropdown();
 });
+window.addEventListener("resize", positionUserDropdown);
+window.addEventListener("scroll", positionUserDropdown, true);
 document.addEventListener("click", (e) => {
   if (!$("userMenu").contains(e.target)) closeUserDropdown();
 });

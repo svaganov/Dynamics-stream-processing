@@ -66,6 +66,38 @@ class LiqGeneratorTest(unittest.TestCase):
         self.assertIn('"/live"', script)
         self.assertIn('settings.harbor.bind_addrs := ["0.0.0.0"]', script)
 
+    def test_push_mode_generates_input_monitor(self):
+        # Push-станция: помимо приёмника есть монитор входа — встроенный
+        # HTTP-раздатчик копии входа до обработки (подслушка «Вход»).
+        cfg = make_cfg(source={
+            "mode": "push", "url": "",
+            "push": {"port": 9501, "mount": "/live", "user": "source", "password": "pw"},
+        })
+        script = liq.generate_liq_script(cfg)
+        self.assertIn("output.harbor(", script)
+        self.assertIn('id="input_monitor"', script)
+        # порт монитора по умолчанию: push-порт + 1000
+        self.assertIn("port=10501", script)
+        self.assertIn('mount="/input-monitor"', script)
+        # отвод устойчив к обрыву входа: fallback на тишину
+        self.assertIn("input_mon = fallback(track_sensitive=false, [input_s, blank()])", script)
+
+    def test_push_monitor_port_explicit(self):
+        # Явный monitor_port в конфиге push важнее дефолта (порт + 1000).
+        cfg = make_cfg(source={
+            "mode": "push", "url": "",
+            "push": {"port": 9600, "mount": "/live", "user": "source",
+                     "password": "pw", "monitor_port": 15000},
+        })
+        script = liq.generate_liq_script(cfg)
+        self.assertIn("port=15000", script)
+
+    def test_pull_mode_has_no_input_monitor(self):
+        # Pull-станция читает источник напрямую — монитор входа не нужен.
+        cfg = make_cfg(source={"mode": "pull", "url": "http://h/s"})
+        script = liq.generate_liq_script(cfg)
+        self.assertNotIn("output.harbor(", script)
+
     def test_pull_mode_generates_http_input(self):
         # Pull-станция (и станция без mode): вход — input.http, harbor нет.
         for source in ({"url": "http://h/s"},

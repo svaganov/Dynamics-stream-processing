@@ -476,12 +476,14 @@ def generate_liq_script(cfg):
         # клиент шлёт поток к нам (SOURCE/PUT). Порт слушаем на 0.0.0.0 —
         # в контейнере он публикуется наружу (см. DockerWorkerManager).
         push = src.get("push") or {}
+        push_port = int(push.get("port", 9501))
+        monitor_port = int(push.get("monitor_port") or (push_port + 1000))
         parts += [
             "# Приёмник входного потока (harbor): source-клиент шлёт поток к нам",
             'settings.harbor.bind_addrs := ["0.0.0.0"]',
             "input_s = input.harbor(",
             '  id="input",',
-            "  port={port},".format(port=int(push.get("port", 9501))),
+            "  port={port},".format(port=push_port),
             '  user="{user}",'.format(user=_liq_string(str(push.get("user") or "source"))),
             '  password="{password}",'.format(password=_liq_string(str(push.get("password") or ""))),
             '  buffer=10.0,',
@@ -489,6 +491,19 @@ def generate_liq_script(cfg):
             ")",
             "",
             "s = input_s",
+            "",
+            "# Монитор входа: встроенный HTTP-раздатчик копии входа ДО обработки.",
+            "# Им пользуется подслушка «Вход (исходный)» панели: в push-режиме",
+            "# читать источник неоткуда (harbor принимает, но не раздаёт).",
+            "# Обрыв входа даёт тишину — сама раздача продолжает жить.",
+            "input_mon = fallback(track_sensitive=false, [input_s, blank()])",
+            "output.harbor(",
+            '  id="input_monitor",',
+            "  port={port},".format(port=monitor_port),
+            '  mount="/input-monitor",',
+            "  %mp3(bitrate=128, samplerate=44100, stereo=true),",
+            "  input_mon",
+            ")",
         ]
     else:
         parts += [
