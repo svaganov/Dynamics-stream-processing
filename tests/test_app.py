@@ -185,6 +185,23 @@ class PanelApiTest(unittest.TestCase):
         self.client = panel.app.test_client()
         self.fake_ffmpeg = self.tmp_path / ("ffmpeg.exe" if os.name == "nt" else "ffmpeg")
         self.fake_ffmpeg.write_text("fake", encoding="ascii")
+        # Исходный реестр с одной станцией station-1 — большинство тестов
+        # опираются на неё. Поведение «чистого старта без потоков» покрывает
+        # отдельный тест (см. test_fresh_start_has_no_streams).
+        panel._write_json_atomic(panel.STREAMS_PATH,
+                                 {"settings": {}, "streams": [panel._default_station()]})
+
+    def test_fresh_start_has_no_streams(self):
+        # Чистый старт (файла реестра нет): ни одного потока — первую станцию
+        # создаёт оператор кнопкой «+ Поток», а не авто-заглушка.
+        os.remove(panel.STREAMS_PATH)
+        res = self.client.get("/api/streams")
+        self.assertEqual(res.status_code, 200)
+        self.assertEqual(res.get_json()["streams"], [])
+        # и после такой загрузки реестр сохраняется пустым — заглушка не воскресает
+        self.assertTrue(os.path.exists(panel.STREAMS_PATH))
+        res = self.client.get("/api/streams")
+        self.assertEqual(res.get_json()["streams"], [])
 
     def tearDown(self):
         for manager in list(panel._managers.values()):
@@ -313,6 +330,8 @@ class PanelApiTest(unittest.TestCase):
             "icecast": {"host": "127.0.0.1", "port": 8000, "mount": "/stream", "user": "source", "password": "secret"},
             "ffmpeg_path": "C:/ffmpeg/bin/ffmpeg.exe",
         }
+        # миграция срабатывает только при отсутствии реестра
+        os.remove(panel.STREAMS_PATH)
         Path(panel.LEGACY_CONFIG_PATH).write_text(json.dumps(legacy), encoding="utf-8")
 
         data = self.client.get("/api/streams").get_json()

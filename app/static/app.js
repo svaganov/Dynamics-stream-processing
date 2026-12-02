@@ -760,6 +760,7 @@ function updateStationHeader() {
   $("rpStationId").textContent = station ? "· " + station.id : "";
   $("stName").textContent = station ? station.name : "—";
   $("stId").textContent = station ? "· " + station.id : "";
+  $("pageTitleName").textContent = station ? station.name : "—";
 }
 
 /* ---------- переименование потока (инлайн-поле в шапке) ---------- */

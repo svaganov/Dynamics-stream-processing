@@ -7,7 +7,7 @@
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;600;700;800&family=JetBrains+Mono:wght@400;500;700&display=swap" rel="stylesheet">
-<link rel="stylesheet" href="/static/panel.css?v=2">
+<link rel="stylesheet" href="/static/panel.css?v=3">
 </head>
 <body data-view="dashboard">
 
@@ -51,6 +51,7 @@
 
 <!-- ============ ПАНЕЛЬ СТАНЦИИ: вкладки разделов + BYPASS ============ -->
 <div class="station-toolbar only-station">
+  <h1 class="page-title only-station" id="pageTitle"><span id="pageTitleName">—</span></h1>
   <nav class="nav-tabs" role="tablist" aria-label="Разделы панели">
     <button class="nav-tab active" role="tab" aria-selected="true" data-tab="processing">Обработка</button>
     <button class="nav-tab" role="tab" aria-selected="false" data-tab="output">Вывод и контроль</button>
@@ -64,6 +65,7 @@
 
 <!-- ======================== VIEW: ДАШБОРД ПОТОКОВ ======================== -->
 <div id="viewDashboard" class="only-dashboard">
+  <h1 class="page-title only-dashboard">Все потоки</h1>
   <div class="dash-grid" id="dashGrid"></div>
 </div>
 
@@ -410,6 +412,6 @@
 
 <div class="toast" id="toast"></div>
 
-<script src="/static/app.js?v=15"></script>
+<script src="/static/app.js?v=16"></script>
 </body>
 </html>

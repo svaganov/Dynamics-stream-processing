@@ -211,9 +211,12 @@ def _default_station(station_id="station-1", name="Станция 1"):
 
 
 def _default_streams_doc():
+    # Чистый реестр: ни одного потока — первую станцию создаёт оператор
+    # кнопкой «+ Поток». Авто-заглушка не нужна: воскресала бы при каждой
+    # загрузке реестра, даже после удаления последней станции.
     return {
         "settings": copy.deepcopy(DEFAULT_SETTINGS),
-        "streams": [_default_station()],
+        "streams": [],
     }
 
 
@@ -425,12 +428,6 @@ def _normalize_streams_doc(raw):
                 doc["streams"].append(
                     _normalize_station(item, fallback_id=fallback_id, fallback_name="Станция {}".format(i + 1))
                 )
-
-    # Пустой список станций — валидное состояние (все станции удалены):
-    # не подсовываем дефолтную, иначе удалённая последняя станция
-    # воскресала бы при каждой загрузке реестра.
-    if not doc["streams"] and not (isinstance(raw, dict) and isinstance(raw.get("streams"), list)):
-        doc["streams"].append(_default_station())
 
     # Загрузка должна быть отказоустойчивой: поврежденный реестр чиним, а не падаем.
     used_ids = set()
