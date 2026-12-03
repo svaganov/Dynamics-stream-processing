@@ -1657,7 +1657,9 @@ async function openAnalyzer() {
       toast("Анализатор не запустился: " + (data.error || res.status), true);
       return;
     }
-    analyzerUrl = data.url;
+    analyzerUrl = location.protocol + "//" + location.hostname + ":" + data.port +
+      "/app/audio-analyzer.html" +
+      (data.stream_url ? "?url=" + encodeURIComponent(data.stream_url) : "");
     $("analyzerTitle").textContent =
       "Анализ уровня и громкости — " + (station.name || station.id);
     $("analyzerFrame").src = analyzerUrl;

@@ -1040,6 +1040,28 @@ class PanelApiTest(unittest.TestCase):
         self.assertEqual(panel._analyzer_container_name("station 1/x"),
                          "audio-analyzer-station-1-x")
 
+    def test_analyzer_start_api_returns_port_and_stream_url(self):
+        # Регрессия «анализатор доступен только с хоста»: API отдаёт порт и
+        # stream_url, а страницу клиент строит от location.hostname — тогда UI
+        # открывается с любого ПК в сети, а не только с 127.0.0.1.
+        fake = (True, "запущен (audio-analyzer-station-1)", 34567,
+                "http://host.docker.internal:8000/live")
+        with mock.patch.object(panel, "start_analyzer", return_value=fake):
+            res = self.client.post("/api/streams/station-1/analyzer/start")
+        self.assertEqual(res.status_code, 200)
+        data = res.get_json()
+        self.assertTrue(data["ok"])
+        self.assertEqual(data["port"], 34567)
+        self.assertEqual(data["stream_url"],
+                         "http://host.docker.internal:8000/live")
+        self.assertNotIn("url", data)  # жёсткого http://127.0.0.1:... больше нет
+        # ошибка запуска — 500 с текстом
+        with mock.patch.object(panel, "start_analyzer",
+                               return_value=(False, "образ не собран", None, None)):
+            res = self.client.post("/api/streams/station-1/analyzer/start")
+        self.assertEqual(res.status_code, 500)
+        self.assertIn("образ", res.get_json()["error"])
+
     def test_fallback_normalization(self):
         # неизвестный режим → silence; url-режим без адреса → silence
         st = self.client.put("/api/streams/station-1", json={

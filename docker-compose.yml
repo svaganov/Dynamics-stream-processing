@@ -53,6 +53,10 @@ services:
       ANALYZER_REGISTRY_IMAGE: ghcr.io/svaganov/audio-analyzer:2.0-panel
       WORKER_NETWORK: audiopanel_net
       WORKER_VOLUME: panel-data
+      # На каком адресе хоста публиковать порт запущенного анализатора:
+      # 0.0.0.0 — UI анализатора открывается с любого ПК в сети (как панель);
+      # 127.0.0.1 — только с локального. Порт живёт, пока работает анализатор.
+      ANALYZER_BIND: ${ANALYZER_BIND:-0.0.0.0}
       # WORKER_AUTO_BUILD: "0"   # отключить автополучение образа воркера
       # ANALYZER_AUTO_BUILD: "0" # отключить автополучение образа анализатора
       # Для удалённого демона задайте снаружи:

@@ -67,6 +67,11 @@ WORKER_VOLUME = os.environ.get("WORKER_VOLUME", "panel-data")
 # производный от локальной сборки анализатора, см. analyzer/Dockerfile.
 ANALYZER_IMAGE = os.environ.get("ANALYZER_IMAGE", "audio-analyzer:2.0-panel")
 ANALYZER_PORT = 8765
+# На каком адресе хоста публикуется порт запущенного анализатора. По умолчанию
+# все интерфейсы — UI анализатора тогда открывается с любого ПК в сети, как и
+# сама панель (порт открыт только пока работает контейнер, номер случайный).
+# Доступ только с локального ПК: ANALYZER_BIND=127.0.0.1.
+ANALYZER_BIND = os.environ.get("ANALYZER_BIND", "0.0.0.0")
 
 import importlib.util as _ilu
 
@@ -1783,8 +1788,11 @@ def _wait_analyzer_ready(health_url, timeout=10.0):
 def start_analyzer(station_id, cfg):
     """Запускает контейнер анализатора выхода станции.
 
-    Возвращает (ok, message, page_url): page_url — страница анализатора
-    с автоподключением к выходному потоку (?url=)."""
+    Возвращает (ok, message, port, stream_url): port — опубликованный
+    хостовый порт UI анализатора; stream_url — адрес анализируемого потока
+    с точки зрения контейнера (подставляется в ?url= страницы). Страницу
+    строит клиент от location.hostname — тогда UI открывается и с других
+    ПК в сети, а не только с хоста панели."""
     try:
         import docker
         client = docker.from_env()
@@ -1798,7 +1806,7 @@ def start_analyzer(station_id, cfg):
         return False, ("образ {} не собран: соберите его командой "
                        "«docker build -f analyzer/Dockerfile -t {} .» "
                        "из корня репозитория"
-                       .format(ANALYZER_IMAGE, ANALYZER_IMAGE)), None
+                       .format(ANALYZER_IMAGE, ANALYZER_IMAGE)), None, None
     name = _analyzer_container_name(station_id)
     try:
         for old in client.containers.list(all=True, filters={"name": name}):
@@ -1809,8 +1817,10 @@ def start_analyzer(station_id, cfg):
             detach=True,
             labels={"audio-panel": "1", "audio-panel.analyzer": station_id},
             extra_hosts={"host.docker.internal": "host-gateway"},
-            # UI и WebSocket анализатора — только с loopback хоста
-            ports={"{}/tcp".format(ANALYZER_PORT): ("127.0.0.1", None)},
+            # UI и WebSocket анализатора публикуются на ANALYZER_BIND
+            # (по умолчанию все интерфейсы — UI доступен с любого ПК в сети,
+            # как и сама панель; контейнер не запущен — порта нет)
+            ports={"{}/tcp".format(ANALYZER_PORT): (ANALYZER_BIND, None)},
         )
         if _PANEL_INSIDE_CONTAINER:
             kwargs["network"] = WORKER_NETWORK
@@ -1824,13 +1834,10 @@ def start_analyzer(station_id, cfg):
         if not _wait_analyzer_ready(
                 _analyzer_health_url(station_id, host_port)):
             container.remove(force=True)
-            return False, "анализатор не ответил после запуска (см. логи контейнера {})".format(name), None
-        page_url = "http://127.0.0.1:{}/app/audio-analyzer.html?url={}".format(
-            host_port,
-            urllib.parse.quote(_analyzer_stream_url(cfg), safe=""))
-        return True, "запущен ({})".format(name), page_url
+            return False, "анализатор не ответил после запуска (см. логи контейнера {})".format(name), None, None
+        return True, "запущен ({})".format(name), host_port, _analyzer_stream_url(cfg)
     except Exception as exc:
-        return False, "не удалось запустить анализатор: {}".format(exc), None
+        return False, "не удалось запустить анализатор: {}".format(exc), None, None
 
 
 def stop_analyzer(station_id):
@@ -2634,10 +2641,14 @@ def api_analyzer_start(station_id):
     cfg = _station_config_or_404(station_id)
     if cfg is None:
         return _station_not_found()
-    ok, msg, page_url = start_analyzer(station_id, cfg)
+    ok, msg, port, stream_url = start_analyzer(station_id, cfg)
     if not ok:
         return jsonify({"ok": False, "error": msg}), 500
-    return jsonify({"ok": True, "message": msg, "url": page_url})
+    # Страницу анализатора клиент строит сам: http://<location.hostname>:<port>/
+    # — тогда UI открывается с того же адреса, через который пользователь
+    # смотрит панель (в т.ч. с другого ПК в сети), а не только с хоста.
+    return jsonify({"ok": True, "message": msg, "port": port,
+                    "stream_url": stream_url})
 
 
 @app.route("/api/streams/<station_id>/analyzer/stop", methods=["POST"])
