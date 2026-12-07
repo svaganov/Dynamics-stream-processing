@@ -486,7 +486,9 @@ def generate_liq_script(cfg):
             "  port={port},".format(port=push_port),
             '  user="{user}",'.format(user=_liq_string(str(push.get("user") or "source"))),
             '  password="{password}",'.format(password=_liq_string(str(push.get("password") or ""))),
-            '  buffer=10.0,',
+            # Джиттер-буфер приёмника: 3 с — разумный баланс между задержкой
+            # подслушки/эфира (~3 с) и запасом на сетевой джиттер энкодера.
+            '  buffer=3.0,',
             '  "{mount}"'.format(mount=_liq_string(str(push.get("mount") or "/live"))),
             ")",
             "",
