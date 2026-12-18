@@ -82,6 +82,37 @@ class LiqGeneratorTest(unittest.TestCase):
         # отвод устойчив к обрыву входа: fallback на тишину
         self.assertIn("input_mon = fallback(track_sensitive=false, [input_s, blank()])", script)
 
+    def test_push_metadata_handler_registered(self):
+        # Push-станция: перехватчик GET /admin/metadata (обновление метаданных
+        # от source-клиента по протоколу Icecast). Встроенный обработчик
+        # harbor'а падает на charset=UTF8, поэтому регистрируем свой.
+        cfg = make_cfg(source={
+            "mode": "push", "url": "",
+            "push": {"port": 9501, "mount": "/live", "user": "source", "password": "pw"},
+        })
+        script = liq.generate_liq_script(cfg)
+        self.assertIn('"/admin/metadata"', script)
+        self.assertIn("harbor.http.register(", script)
+        self.assertIn('method="GET"', script)
+        # лежит в тот же push-порт, что и input.harbor
+        self.assertIn("port=9501, method=\"GET\", \"/admin/metadata\"", script)
+        # теги кладём в эфирный поток — в финальный s (после цепочки
+        # обработки), иначе harbor перезапишет их пустыми метаданными
+        self.assertIn("s.insert_metadata(", script)
+        self.assertNotIn("input_s.insert_metadata(", script)
+        # пароль из конфига подставлен в проверку доступа
+        self.assertIn('auth_user() == "source" and auth_pass() == "pw"', script)
+
+    def test_push_metadata_handler_absent_in_pull_mode(self):
+        # Pull-станция метаданные получает от input.http — перехватчик не нужен.
+        # (insert_metadata как метод встречается и в pull — у релея StreamTitle,
+        # поэтому проверяем именно отсутствие push-обработчика.)
+        cfg = make_cfg(source={"mode": "pull", "url": "http://h/s"})
+        script = liq.generate_liq_script(cfg)
+        self.assertNotIn("/admin/metadata", script)
+        self.assertNotIn("panel_push_metadata", script)
+        self.assertNotIn("harbor.http.register", script)
+
     def test_push_monitor_port_explicit(self):
         # Явный monitor_port в конфиге push важнее дефолта (порт + 1000).
         cfg = make_cfg(source={

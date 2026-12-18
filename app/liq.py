@@ -494,6 +494,11 @@ def generate_liq_script(cfg):
             "",
             "s = input_s",
             "",
+            # Примечание: обработчик Icecast-апдейтов метаданных от source-
+            # клиента (GET /admin/metadata) генерируется в конце скрипта —
+            # после формирования финального s. Теги вставляем уже в выход
+            # цепочки: если вставлять в input_s, harbor перезаписывает их
+            # своими пустыми метаданными раньше, чем их прочитает выход.
             "# Монитор входа: встроенный HTTP-раздатчик копии входа ДО обработки.",
             "# Им пользуется подслушка «Вход (исходный)» панели: в push-режиме",
             "# читать источник неоткуда (harbor принимает, но не раздаёт).",
@@ -587,6 +592,66 @@ def generate_liq_script(cfg):
         'description="Set StreamTitle (url-encoded)", "set_title", panel_set_title)',
         "",
     ]
+    if src.get("mode") == "push":
+        # Метаданные от source-клиента (push-режим): энкодеры шлют их
+        # Icecast-запросом GET /admin/metadata?mode=updinfo&charset=UTF8&...
+        # Встроенный обработчик /admin harbor'а падает на charset=UTF8
+        # (Charset_base.Unknown_encoding) и молча выкидывает обновление,
+        # поэтому перехватываем /admin/metadata своим обработчиком
+        # (зарегистрированные обработчики имеют приоритет над встроенным
+        # /admin). Теги вставляем в ФИНАЛЬНЫЙ s: (1) тут они гарантированно
+        # доходят до всех выходов, (2) harbor перезаписывает вставки в input_s
+        # своими пустыми метаданными раньше, чем их успевает прочитать выход.
+        push = src.get("push") or {}
+        parts += [
+            "# Обработчик Icecast-апдейтов метаданных push-приёмника: перехват "
+            "GET /admin/metadata (встроенный /admin harbor'а не понимает "
+            "charset=UTF8 от энкодеров) и вставка тегов в эфирный поток",
+            "def panel_push_metadata(req, resp) =",
+            '  auth_user = ref("")',
+            '  auth_pass = ref("")',
+            # Заголовки harbor хранит в нижнем регистре — см. harbor.ml.
+            '  auth = list.assoc(default="", "authorization", req.headers)',
+            '  if string.contains(substring="Basic", auth) then',
+            '    parts = string.split(separator=" ", auth)',
+            "    if list.length(parts) >= 2 then",
+            "      decoded = string.base64.decode(list.nth(parts, list.length(parts) - 1))",
+            '      creds = string.split(separator=":", decoded)',
+            "      if list.length(creds) >= 2 then",
+            "        auth_user := string.trim(list.nth(creds, 0))",
+            "        auth_pass := list.nth(creds, 1)",
+            "      end",
+            "    end",
+            "  end",
+            "  q = req.query",
+            '  if auth_user() == "" then',
+            '    auth_user := list.assoc(default="", "user", q)',
+            "  end",
+            '  if auth_pass() == "" then',
+            '    auth_pass := list.assoc(default="", "pass", q)',
+            "  end",
+            '  if auth_user() == "{push_user}" and auth_pass() == "{push_pass}" then'.format(
+                push_user=_liq_string(str(push.get("user") or "source")),
+                push_pass=_liq_string(str(push.get("password") or "")),
+            ),
+            '    service = ["mode", "mount", "charset", "user", "pass", "password"]',
+            "    meta = list.filter(fun (kv) -> not list.mem(fst(kv), service), q)",
+            '    if not list.assoc.mem("title", meta) and list.assoc.mem("song", meta) then',
+            '      s.insert_metadata([...meta, ("title", list.assoc(default="", "song", meta))])',
+            "    else",
+            "      s.insert_metadata(meta)",
+            "    end",
+            '    resp.data("OK")',
+            "  else",
+            "    resp.status_code(401)",
+            '    resp.data("Bad auth")',
+            "  end",
+            "end",
+            'harbor.http.register(port={port}, method="GET", "/admin/metadata", panel_push_metadata)'.format(
+                port=int(push.get("port", 9501))
+            ),
+            "",
+        ]
     # Выходы станции (каждый со своим кодированием и точкой Icecast) +
     # их флаги подключения panel_ice_connected_<id>.
     outputs_block, _flag_names = _output_sections(cfg, station_id, name)
@@ -603,6 +668,9 @@ def mask_liq_script(script, cfg):
     push_password = str(push.get("password") or "")
     if push_password:
         script = script.replace('password="{}"'.format(push_password), 'password="***"')
+        # пароль зашит и в проверке доступа обработчика /admin/metadata
+        script = script.replace(
+            'auth_pass() == "{}"'.format(push_password), 'auth_pass() == "***"')
     for out in cfg.get("outputs") or []:
         if not isinstance(out, dict):
             continue
