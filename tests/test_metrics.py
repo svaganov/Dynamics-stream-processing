@@ -122,6 +122,69 @@ class CollectLineTests(unittest.TestCase):
         self.assertNotIn("cpu=%", line.split("host")[1])
 
 
+class ReadRecentTests(unittest.TestCase):
+    def _write(self, directory, name, lines):
+        path = os.path.join(directory, name)
+        with open(path, "w", encoding="utf-8") as fh:
+            fh.write("\n".join(lines) + "\n")
+
+    def test_parses_host_and_workers(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            self._write(tmp, "metrics-20261224-20.log", [
+                "2026-12-24 20:01:33 | host cpu=12.3% load1=0.41 mem=41.2% | "
+                "radio-main cpu=34.0% mem=612MB | radio-backup cpu=n/a% mem=n/aMB",
+            ])
+            now = time.mktime(time.strptime("2026-12-24 20:05:00",
+                                            "%Y-%m-%d %H:%M:%S"))
+            points = metrics.read_recent(tmp, minutes=60, now=now)
+            self.assertEqual(len(points), 1)
+            p = points[0]
+            self.assertAlmostEqual(p["host_cpu"], 12.3)
+            self.assertAlmostEqual(p["load1"], 0.41)
+            self.assertAlmostEqual(p["host_mem"], 41.2)
+            self.assertEqual(p["workers"]["radio-main"],
+                             {"cpu": 34.0, "mem_mb": 612})
+            self.assertEqual(p["workers"]["radio-backup"],
+                             {"cpu": None, "mem_mb": None})
+
+    def test_filters_by_window_and_sorts(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            self._write(tmp, "metrics-20261224-18.log", [
+                "2026-12-24 18:00:00 | host cpu=5.0% load1=0.10 mem=30.0%",
+            ])
+            self._write(tmp, "metrics-20261224-19.log", [
+                "2026-12-24 19:30:00 | host cpu=6.0% load1=0.20 mem=31.0%",
+            ])
+            now = time.mktime(time.strptime("2026-12-24 20:05:00",
+                                            "%Y-%m-%d %H:%M:%S"))
+            points = metrics.read_recent(tmp, minutes=60, now=now)
+            self.assertEqual(len(points), 1)
+            self.assertAlmostEqual(points[0]["host_cpu"], 6.0)
+
+    def test_host_na_and_garbage_skipped(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            self._write(tmp, "metrics-20261224-20.log", [
+                "2026-12-24 20:01:33 | host n/a",
+                "полностью битая строка",
+                "2026-12-24 20:02:33 | host cpu=7.0% load1=0.50 mem=35.0%",
+            ])
+            now = time.mktime(time.strptime("2026-12-24 20:05:00",
+                                            "%Y-%m-%d %H:%M:%S"))
+            points = metrics.read_recent(tmp, minutes=60, now=now)
+            self.assertEqual(len(points), 2)
+            self.assertIsNone(points[0]["host_cpu"])
+            self.assertEqual(points[0]["workers"], {})
+            self.assertAlmostEqual(points[1]["host_cpu"], 7.0)
+
+    def test_missing_dir_returns_empty(self):
+        self.assertEqual(
+            metrics.read_recent("/nonexistent-metrics-dir-xyz", minutes=60), [])
+
+    def test_host_mem_total_gb(self):
+        if os.path.exists("/proc/meminfo"):
+            self.assertGreater(metrics.host_mem_total_gb(), 0.1)
+
+
 class StartMetricsLoggerTests(unittest.TestCase):
     def test_returns_none_on_second_start(self):
         first = metrics.start_metrics_logger(

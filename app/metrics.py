@@ -179,6 +179,98 @@ def _loop(log_dir, interval, keep_hours, stop_event):
             pass
 
 
+_LINE_TS_FMT = "%Y-%m-%d %H:%M:%S"
+
+
+def _parse_percent(token):
+    """«12.3%» -> 12.3; «n/a%» и мусор -> None."""
+    if token.endswith("%"):
+        try:
+            return float(token[:-1])
+        except ValueError:
+            return None
+    return None
+
+
+def _parse_line(line):
+    """Парсит одну строку журнала в точку {t, host_cpu, load1, host_mem,
+    workers: {sid: {cpu, mem_mb}}}. Битые сегменты пропускаются молча."""
+    parts = line.split(" | ")
+    if len(parts) < 2:
+        return None
+    try:
+        t = time.mktime(time.strptime(parts[0].strip(), _LINE_TS_FMT))
+    except (ValueError, OverflowError):
+        return None
+    point = {"t": t, "host_cpu": None, "load1": None,
+             "host_mem": None, "workers": {}}
+    for seg in parts[1:]:
+        toks = seg.split()
+        if not toks:
+            continue
+        if toks[0] == "host":
+            for tok in toks[1:]:
+                if tok.startswith("cpu="):
+                    point["host_cpu"] = _parse_percent(tok[4:])
+                elif tok.startswith("mem="):
+                    point["host_mem"] = _parse_percent(tok[4:])
+                elif tok.startswith("load1="):
+                    try:
+                        point["load1"] = float(tok[6:])
+                    except ValueError:
+                        pass
+        else:
+            sid, cpu, mem_mb = toks[0], None, None
+            for tok in toks[1:]:
+                if tok.startswith("cpu="):
+                    cpu = _parse_percent(tok[4:])
+                elif tok.startswith("mem=") and tok.endswith("MB"):
+                    try:
+                        mem_mb = int(tok[4:-2])
+                    except ValueError:
+                        pass
+            point["workers"][sid] = {"cpu": cpu, "mem_mb": mem_mb}
+    return point
+
+
+def read_recent(log_dir=None, minutes=60, now=None):
+    """Точки метрик за последние minutes минут из всех metrics-*.log
+    каталога, отсортированные по времени. При недоступном каталоге — []."""
+    log_dir = log_dir or DEFAULT_LOG_DIR
+    now = time.time() if now is None else now
+    cutoff = now - minutes * 60.0
+    points = []
+    try:
+        names = sorted(os.listdir(log_dir))
+    except OSError:
+        return points
+    for name in names:
+        if not (name.startswith("metrics-") and name.endswith(".log")):
+            continue
+        try:
+            with open(os.path.join(log_dir, name), encoding="utf-8") as fh:
+                for line in fh:
+                    point = _parse_line(line)
+                    if point is not None and point["t"] >= cutoff:
+                        points.append(point)
+        except OSError:
+            continue
+    points.sort(key=lambda p: p["t"])
+    return points
+
+
+def host_mem_total_gb():
+    """Полный объём RAM хоста, ГБ (из /proc/meminfo); None если недоступно."""
+    try:
+        with open("/proc/meminfo") as fh:
+            for line in fh:
+                if line.startswith("MemTotal:"):
+                    return int(line.split()[1]) / 1048576.0
+    except OSError:
+        pass
+    return None
+
+
 def start_metrics_logger(log_dir=None, interval=None, keep_hours=None):
     """Запускает фоновый сбор метрик (один на процесс). Возвращает stop-событие
     или None, если сбор уже был запущен."""

@@ -748,3 +748,39 @@ body[data-view="station"] .only-dashboard { display: none !important; }
   .rp-status.running .dot { animation: none; }
   * { transition-duration: 0.01ms !important; }
 }
+
+/* ---------- виджет нагрузки хоста (дашборд) ---------- */
+.hm-card { margin-bottom: 16px; }
+.hm-card .card-head { align-items: center; }
+.hm-updated { font-size: 11px; color: var(--text-dim); letter-spacing: .04em; white-space: nowrap; }
+.hm-window { display: inline-flex; gap: 2px; background: var(--panel); border: 1px solid var(--border); border-radius: 8px; padding: 2px; }
+.hm-win-btn { border: 0; background: transparent; color: var(--text-dim); font: inherit; font-size: 11.5px; padding: 2px 10px; border-radius: 6px; cursor: pointer; }
+.hm-win-btn.active { background: var(--panel-2); color: var(--text); }
+.hm-body { display: flex; gap: 28px; align-items: stretch; flex-wrap: wrap; }
+.hm-rings { display: flex; gap: 24px; flex: 0 0 auto; }
+.hm-ring { position: relative; width: 96px; text-align: center; }
+.hm-track { fill: none; stroke: var(--border); stroke-width: 8; }
+.hm-arc { fill: none; stroke: var(--accent); stroke-width: 8; stroke-linecap: round;
+  stroke-dasharray: 251.327; stroke-dashoffset: 251.327;
+  transform: rotate(-90deg); transform-origin: center; transition: stroke-dashoffset .8s var(--ease); }
+.hm-arc.mem { stroke: var(--green); }
+.hm-ring-val { position: absolute; top: 30px; left: 0; right: 0; font-size: 18px; font-weight: 700; font-family: var(--mono); }
+.hm-ring-label { margin-top: 6px; font-size: 12px; color: var(--text-mid); }
+.hm-ring-sub { font-size: 11px; color: var(--text-dim); font-family: var(--mono); }
+.hm-trend { flex: 1 1 320px; min-width: 280px; display: flex; flex-direction: column; }
+#hmTrend { width: 100%; height: 130px; display: block; }
+.hm-grid { stroke: var(--border); stroke-dasharray: 3 4; }
+.hm-line { fill: none; stroke-width: 1.6; stroke-linejoin: round; stroke-linecap: round; }
+.hm-line.cpu { stroke: var(--accent); }
+.hm-line.mem { stroke: var(--green); }
+.hm-trend-foot { display: flex; gap: 16px; font-size: 11px; color: var(--text-dim); margin-top: 4px; }
+.hm-dot { display: inline-block; width: 8px; height: 8px; border-radius: 50%; margin-right: 5px; }
+.hm-dot.cpu { background: var(--accent); }
+.hm-dot.mem { background: var(--green); }
+.hm-workers { margin-top: 14px; display: grid; grid-template-columns: repeat(auto-fit, minmax(260px, 1fr)); gap: 8px 24px; }
+.hm-worker { display: flex; align-items: center; gap: 10px; font-size: 12px; }
+.hm-worker-name { font-family: var(--mono); color: var(--text-mid); min-width: 90px; overflow: hidden; text-overflow: ellipsis; }
+.hm-worker-bar { flex: 1; height: 6px; border-radius: 3px; background: var(--panel-2); overflow: hidden; }
+.hm-worker-fill { display: block; height: 100%; border-radius: 3px; background: linear-gradient(90deg, var(--accent), #9b8cff); transition: width .6s var(--ease); }
+.hm-worker-val { font-family: var(--mono); color: var(--text-dim); min-width: 110px; text-align: right; white-space: nowrap; }
+.hm-empty { padding: 18px 0 6px; font-size: 12.5px; color: var(--text-dim); }

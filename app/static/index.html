@@ -7,7 +7,7 @@
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;600;700;800&family=JetBrains+Mono:wght@400;500;700&display=swap" rel="stylesheet">
-<link rel="stylesheet" href="/static/panel.css?v=9">
+<link rel="stylesheet" href="/static/panel.css?v=10">
 </head>
 <body data-view="dashboard">
 
@@ -104,6 +104,52 @@
 <!-- ======================== VIEW: ДАШБОРД ПОТОКОВ ======================== -->
 <div id="viewDashboard" class="only-dashboard">
   <h1 class="page-title only-dashboard">Все потоки</h1>
+
+  <!-- Виджет нагрузки хоста: кольца CPU/память + тренд за окно + воркеры.
+       Данные — GET /api/metrics?minutes=N из журнала logs/metrics-*.log -->
+  <section class="card hm-card" id="hostMetrics">
+    <div class="card-head">
+      <h2>Нагрузка хоста</h2>
+      <span style="flex:1"></span>
+      <span class="hm-updated" id="hmUpdated"></span>
+      <div class="hm-window" role="group" aria-label="Окно графика">
+        <button class="hm-win-btn active" data-min="60" type="button">1 ч</button>
+        <button class="hm-win-btn" data-min="360" type="button">6 ч</button>
+      </div>
+    </div>
+    <div class="hm-body" id="hmBody">
+      <div class="hm-rings">
+        <div class="hm-ring">
+          <svg viewBox="0 0 96 96" width="96" height="96" aria-hidden="true">
+            <circle class="hm-track" cx="48" cy="48" r="40"></circle>
+            <circle class="hm-arc" id="hmCpuArc" cx="48" cy="48" r="40"></circle>
+          </svg>
+          <div class="hm-ring-val" id="hmCpuVal">—</div>
+          <div class="hm-ring-label">CPU хоста</div>
+          <div class="hm-ring-sub" id="hmCpuSub">load1 —</div>
+        </div>
+        <div class="hm-ring">
+          <svg viewBox="0 0 96 96" width="96" height="96" aria-hidden="true">
+            <circle class="hm-track" cx="48" cy="48" r="40"></circle>
+            <circle class="hm-arc mem" id="hmMemArc" cx="48" cy="48" r="40"></circle>
+          </svg>
+          <div class="hm-ring-val" id="hmMemVal">—</div>
+          <div class="hm-ring-label">Память хоста</div>
+          <div class="hm-ring-sub" id="hmMemSub"></div>
+        </div>
+      </div>
+      <div class="hm-trend">
+        <svg id="hmTrend" role="img" aria-label="График нагрузки за выбранное окно"></svg>
+        <div class="hm-trend-foot">
+          <span><i class="hm-dot cpu"></i>CPU, %</span>
+          <span><i class="hm-dot mem"></i>Память, %</span>
+        </div>
+      </div>
+    </div>
+    <div class="hm-workers" id="hmWorkers"></div>
+    <div class="hm-empty" id="hmEmpty" hidden>Метрики появятся в течение минуты после старта панели</div>
+  </section>
+
   <div class="dash-grid" id="dashGrid"></div>
 </div>
 
@@ -450,6 +496,6 @@
 
 <div class="toast" id="toast"></div>
 
-<script src="/static/app.js?v=21"></script>
+<script src="/static/app.js?v=22"></script>
 </body>
 </html>

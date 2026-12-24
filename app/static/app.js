@@ -195,6 +195,7 @@ function showDashboard() {
   stopListen();
   document.body.dataset.view = "dashboard";
   renderDashboard();
+  pollMetrics();
 }
 
 function showStation(stationId, tab) {
@@ -1995,6 +1996,140 @@ async function pollLogs() {
 }
 setInterval(pollLogs, 1000);
 
+/* ---------- виджет нагрузки хоста (дашборд) ---------- */
+
+const HM_C = 2 * Math.PI * 40; // длина дуги кольца r=40
+let hmMinutes = 60;
+
+function hmLastNotNull(arr) {
+  for (let i = arr.length - 1; i >= 0; i--) if (arr[i] != null) return arr[i];
+  return null;
+}
+
+function hmSetArc(el, val) {
+  const off = HM_C * (1 - Math.max(0, Math.min(100, val)) / 100);
+  el.style.strokeDashoffset = String(off);
+}
+
+function hmSegments(xs, ys) {
+  // null в данных -> разрыв линии: непрерывные куски отдельными полилиниями
+  const segs = [];
+  let cur = [];
+  for (let i = 0; i < xs.length; i++) {
+    if (ys[i] == null) {
+      if (cur.length > 1) segs.push(cur);
+      cur = [];
+    } else {
+      cur.push([xs[i], ys[i]]);
+    }
+  }
+  if (cur.length > 1) segs.push(cur);
+  return segs;
+}
+
+function hmRenderTrend(svg, t, cpu, mem) {
+  const W = Math.max(320, svg.clientWidth || 600);
+  const H = 130, padX = 4, padY = 10;
+  svg.setAttribute("viewBox", "0 0 " + W + " " + H);
+  svg.innerHTML = "";
+  if (!t.length) return;
+  const t0 = t[0], span = Math.max(1, t[t.length - 1] - t0);
+  const X = (ts) => padX + (ts - t0) / span * (W - 2 * padX);
+  const Y = (v) => H - padY - Math.max(0, Math.min(100, v)) / 100 * (H - 2 * padY);
+  const NS = "http://www.w3.org/2000/svg";
+  for (const g of [25, 50, 75]) { // горизонтали сетки
+    const ln = document.createElementNS(NS, "line");
+    ln.setAttribute("x1", 0); ln.setAttribute("x2", W);
+    ln.setAttribute("y1", Y(g)); ln.setAttribute("y2", Y(g));
+    ln.setAttribute("class", "hm-grid");
+    svg.appendChild(ln);
+  }
+  const draw = (ys, cls) => {
+    for (const seg of hmSegments(t, ys)) {
+      const pl = document.createElementNS(NS, "polyline");
+      pl.setAttribute("points", seg.map(([x, y]) =>
+        X(x).toFixed(1) + "," + Y(y).toFixed(1)).join(" "));
+      pl.setAttribute("class", "hm-line " + cls);
+      svg.appendChild(pl);
+    }
+  };
+  draw(mem, "mem");
+  draw(cpu, "cpu");
+}
+
+function renderMetricsWidget(data) {
+  const s = (data && data.series) || { t: [], host_cpu: [], host_mem: [], load1: [], workers: [] };
+  const body = $("hmBody"), empty = $("hmEmpty"), workersBox = $("hmWorkers");
+  const has = s.t.length > 0;
+  body.style.display = has ? "" : "none";
+  empty.hidden = has;
+  if (!has) {
+    workersBox.style.display = "none";
+    $("hmUpdated").textContent = "";
+    return;
+  }
+
+  const cpu = hmLastNotNull(s.host_cpu);
+  $("hmCpuVal").textContent = cpu == null ? "—" : Math.round(cpu) + " %";
+  if (cpu != null) hmSetArc($("hmCpuArc"), cpu);
+  const load1 = hmLastNotNull(s.load1 || []);
+  $("hmCpuSub").textContent = "load1 " + (load1 == null ? "—" : load1.toFixed(2));
+
+  const mem = hmLastNotNull(s.host_mem);
+  $("hmMemVal").textContent = mem == null ? "—" : Math.round(mem) + " %";
+  if (mem != null) hmSetArc($("hmMemArc"), mem);
+  $("hmMemSub").textContent = data.host_mem_total_gb
+    ? "из " + Number(data.host_mem_total_gb).toFixed(1) + " ГБ" : "";
+
+  hmRenderTrend($("hmTrend"), s.t, s.host_cpu, s.host_mem);
+
+  workersBox.innerHTML = "";
+  const workers = s.workers || [];
+  workersBox.style.display = workers.length ? "" : "none";
+  for (const w of workers) {
+    const wcpu = hmLastNotNull(w.cpu || []);
+    const wmem = hmLastNotNull(w.mem_mb || []);
+    const row = document.createElement("div");
+    row.className = "hm-worker";
+    const name = document.createElement("span");
+    name.className = "hm-worker-name";
+    name.textContent = w.id;
+    const bar = document.createElement("span");
+    bar.className = "hm-worker-bar";
+    const fill = document.createElement("span");
+    fill.className = "hm-worker-fill";
+    fill.style.width = (wcpu == null ? 0 : Math.max(0, Math.min(100, wcpu))) + "%";
+    bar.appendChild(fill);
+    const val = document.createElement("span");
+    val.className = "hm-worker-val";
+    val.textContent = (wcpu == null ? "—" : Math.round(wcpu) + " %")
+      + (wmem != null ? " · " + Math.round(wmem) + " МБ" : "");
+    row.append(name, bar, val);
+    workersBox.appendChild(row);
+  }
+
+  $("hmUpdated").textContent =
+    data.updated == null ? "" : "обновлено " + data.updated + " с назад";
+}
+
+async function pollMetrics() {
+  if (currentView() !== "dashboard" || !currentUser) return;
+  try {
+    const data = await (await fetch("/api/metrics?minutes=" + hmMinutes)).json();
+    if (data.ok) renderMetricsWidget(data);
+  } catch (e) { /* ignore */ }
+}
+
+document.querySelectorAll(".hm-win-btn").forEach((btn) => {
+  btn.addEventListener("click", () => {
+    document.querySelectorAll(".hm-win-btn").forEach((b) =>
+      b.classList.toggle("active", b === btn));
+    hmMinutes = Number(btn.dataset.min) || 60;
+    pollMetrics();
+  });
+});
+setInterval(pollMetrics, 15000);
+
 /* ---------- init ---------- */
 
 for (const id of Object.keys(FIELDS)) {
@@ -2021,4 +2156,5 @@ document.querySelectorAll('.field input[type="range"], .listen-row input[type="r
   applyRoute();
   pollHealth();
   pollLogs();
+  pollMetrics();
 })();

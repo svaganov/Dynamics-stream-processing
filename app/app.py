@@ -2430,6 +2430,42 @@ def api_health():
                     "ffmpeg_available": _ffmpeg_available(doc["settings"])})
 
 
+@app.route("/api/metrics", methods=["GET"])
+def api_metrics():
+    """История нагрузки хоста и воркеров из журнала метрик — для виджета
+    дашборда. Только чтение: доступен и режиму просмотра."""
+    try:
+        minutes = int(request.args.get("minutes", "60"))
+    except ValueError:
+        minutes = 60
+    minutes = max(1, min(minutes, 12 * 60))
+    points = metrics.read_recent(minutes=minutes)
+    worker_ids = []
+    for p in points:
+        for sid in p["workers"]:
+            if sid not in worker_ids:
+                worker_ids.append(sid)
+    series = {
+        "t": [p["t"] for p in points],
+        "host_cpu": [p["host_cpu"] for p in points],
+        "host_mem": [p["host_mem"] for p in points],
+        "load1": [p["load1"] for p in points],
+        "workers": [
+            {"id": sid,
+             "cpu": [(p["workers"].get(sid) or {}).get("cpu") for p in points],
+             "mem_mb": [(p["workers"].get(sid) or {}).get("mem_mb") for p in points]}
+            for sid in worker_ids
+        ],
+    }
+    updated = None
+    if points:
+        updated = max(0, int(time.time() - points[-1]["t"]))
+    return jsonify({"ok": True, "minutes": minutes,
+                    "interval": metrics.DEFAULT_INTERVAL,
+                    "host_mem_total_gb": metrics.host_mem_total_gb(),
+                    "updated": updated, "series": series})
+
+
 # ----------------------------- compatibility API for the single-station UI ---
 
 

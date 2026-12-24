@@ -1,0 +1,366 @@
+<!doctype html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Макет: нагрузка хоста на дашборде</title>
+<style>
+  :root {
+    --bg: #07070a;
+    --panel: rgba(255, 255, 255, 0.03);
+    --panel-2: rgba(255, 255, 255, 0.06);
+    --border: rgba(255, 255, 255, 0.08);
+    --border-strong: rgba(255, 255, 255, 0.14);
+    --text: #f5f6f8;
+    --text-dim: #6e6e75;
+    --text-mid: #b8b8be;
+    --accent: #3ddc84;
+    --blue: #6aa4ff;
+    --red: #ff4d5a;
+    --orange: #ff9f2e;
+    --yellow: #f5c54b;
+    --radius: 14px;
+    --radius-lg: 22px;
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0; background: var(--bg); color: var(--text);
+    font-family: "Inter", -apple-system, BlinkMacSystemFont, system-ui, "Segoe UI", sans-serif;
+    font-size: 14px;
+  }
+  body::before, body::after {
+    content: ""; position: fixed; border-radius: 50%;
+    filter: blur(120px); pointer-events: none; z-index: 0;
+  }
+  body::before { width: 700px; height: 700px; top: -260px; left: -200px; background: rgba(106,164,255,.14); }
+  body::after  { width: 600px; height: 600px; bottom: -240px; right: -160px; background: rgba(155,140,255,.12); }
+  header, #viewDashboard { position: relative; z-index: 1; }
+
+  header {
+    position: sticky; top: 12px; z-index: 10;
+    display: flex; align-items: center; gap: 14px; flex-wrap: nowrap;
+    max-width: 1560px; margin: 12px auto 0; padding: 10px 16px;
+    background: rgba(16, 16, 23, .82);
+    border: 1px solid var(--border); border-radius: 16px;
+    backdrop-filter: blur(14px);
+    overflow-x: auto; scrollbar-width: none;
+  }
+  header::-webkit-scrollbar { display: none; }
+  .logo { font-weight: 800; letter-spacing: .04em; font-size: 13px; white-space: nowrap; display: flex; align-items: center; gap: 8px; }
+  .logo .arrow { color: var(--text-dim); }
+  .dash-summary { color: var(--text-mid); font-size: 13px; white-space: nowrap; }
+  .dash-legend { display: flex; gap: 12px; font-size: 12px; color: var(--text-dim); white-space: nowrap; }
+  .dash-legend .lg { display: inline-flex; align-items: center; gap: 5px; }
+  .dash-legend .d { width: 8px; height: 8px; border-radius: 50%; display: inline-block; }
+  .d.g { background: var(--accent); } .d.y { background: var(--yellow); }
+  .d.r { background: var(--red); } .d.off { background: var(--text-dim); }
+  .station-picker { display: flex; gap: 8px; align-items: center; }
+  .spacer { flex: 1; }
+  .btn {
+    background: var(--panel-2); color: var(--text);
+    border: 1px solid var(--border); border-radius: 10px;
+    padding: 7px 12px; font-size: 13px; cursor: pointer; white-space: nowrap;
+  }
+  .btn:hover { border-color: var(--border-strong); }
+  .user-menu-btn {
+    width: 32px; height: 32px; border-radius: 50%;
+    display: inline-flex; align-items: center; justify-content: center;
+    background: var(--panel-2); border: 1px solid var(--border);
+    color: var(--text-mid); cursor: pointer;
+  }
+
+  #viewDashboard { max-width: 1560px; margin: 22px auto 60px; padding: 0 8px; }
+  .page-title { margin: 0 0 16px; font-size: 22px; font-weight: 800; }
+
+  /* ============ КАРТОЧКА «НАГРУЗКА ХОСТА» (новое) ============ */
+  section.card {
+    background: var(--panel); border: 1px solid var(--border);
+    border-radius: var(--radius-lg); padding: 16px 20px; margin-bottom: 18px;
+  }
+  .card-head {
+    display: flex; align-items: center; justify-content: space-between; gap: 10px;
+    margin: -16px -20px 14px; padding: 12px 20px;
+    border-bottom: 1px solid var(--border);
+  }
+  .card-head h2 { margin: 0; font-size: 14px; font-weight: 700; display: flex; align-items: center; gap: 8px; }
+  .card-head .idx { color: var(--text-dim); font-size: 12px; font-weight: 600; }
+  .card-head .updated { color: var(--text-dim); font-size: 12px; }
+
+  .hm-body { display: grid; grid-template-columns: 210px 1fr; gap: 24px; align-items: center; }
+  @media (max-width: 980px) { .hm-body { grid-template-columns: 1fr; } }
+
+  .hm-rings { display: flex; gap: 20px; justify-content: space-around; }
+  .hm-ring { text-align: center; }
+  .hm-ring svg { display: block; margin: 0 auto; }
+  .hm-ring .val { font-size: 19px; font-weight: 800; margin-top: -62px; height: 62px;
+                  display: flex; align-items: center; justify-content: center; }
+  .hm-ring .val small { font-size: 11px; font-weight: 600; color: var(--text-dim); margin-left: 2px; }
+  .hm-ring .lbl { font-size: 12px; color: var(--text-mid); margin-top: 8px; }
+  .hm-ring .sub { font-size: 11px; color: var(--text-dim); margin-top: 2px; }
+
+  .hm-trend-head { display: flex; align-items: center; gap: 14px; margin-bottom: 8px; flex-wrap: wrap; }
+  .hm-legend { display: flex; gap: 14px; font-size: 12px; color: var(--text-mid); }
+  .hm-legend i { width: 10px; height: 3px; border-radius: 2px; display: inline-block; margin-right: 5px; vertical-align: middle; }
+  .hm-seg { display: inline-flex; background: var(--panel-2); border: 1px solid var(--border); border-radius: 9px; padding: 2px; }
+  .hm-seg button {
+    background: transparent; color: var(--text-dim); border: 0; border-radius: 7px;
+    padding: 3px 10px; font-size: 12px; cursor: pointer;
+  }
+  .hm-seg button.active { background: var(--panel); color: var(--text); border: 1px solid var(--border-strong); }
+  .hm-demo { background: transparent; border: 1px dashed var(--border-strong); color: var(--text-mid);
+             border-radius: 9px; padding: 3px 10px; font-size: 12px; cursor: pointer; }
+  .hm-demo:hover { color: var(--text); }
+  .hm-chart { width: 100%; height: 120px; display: block; }
+  .hm-note { font-size: 11px; color: var(--text-dim); margin-top: 6px; min-height: 15px; }
+
+  .hm-workers { display: flex; gap: 26px; flex-wrap: wrap; margin-top: 14px; padding-top: 12px; border-top: 1px solid var(--border); }
+  .hm-worker { min-width: 220px; flex: 1; }
+  .hm-worker .wname { font-size: 12px; color: var(--text-mid); display: flex; justify-content: space-between; margin-bottom: 5px; }
+  .hm-worker .wbar { height: 6px; background: var(--panel-2); border-radius: 3px; overflow: hidden; }
+  .hm-worker .wbar i { display: block; height: 100%; border-radius: 3px; }
+  .hm-worker .wsub { font-size: 11px; color: var(--text-dim); margin-top: 4px; }
+
+  /* ============ подложка: типовые карточки потоков ============ */
+  .dash-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(300px, 1fr)); gap: 14px; }
+  .stream-card {
+    background: var(--panel); border: 1px solid var(--border);
+    border-radius: var(--radius-lg); padding: 14px 16px;
+    border-left: 3px solid var(--accent);
+  }
+  .stream-card.yellow { border-left-color: var(--yellow); }
+  .stream-card h3 { margin: 0 0 4px; font-size: 15px; }
+  .stream-card .meta { color: var(--text-dim); font-size: 12px; }
+  .stream-card .state { font-size: 12px; color: var(--text-mid); margin-top: 8px; }
+
+  .mock-badge {
+    position: fixed; top: 14px; right: 16px; z-index: 50;
+    background: rgba(255, 157, 46, .15); color: var(--orange);
+    border: 1px solid rgba(255, 157, 46, .5);
+    padding: 6px 12px; border-radius: 999px; font-size: 12px; font-weight: 700;
+    letter-spacing: .05em;
+  }
+</style>
+</head>
+<body data-view="dashboard">
+<div class="mock-badge">МАКЕТ · не реальные данные</div>
+
+<header>
+  <div class="logo">
+    <svg width="18" height="18" viewBox="0 0 20 20" fill="none" aria-hidden="true">
+      <rect x="1" y="11" width="3" height="8" fill="#3ddc84"/>
+      <rect x="6" y="7" width="3" height="12" fill="#ffd54a"/>
+      <rect x="11" y="4" width="3" height="15" fill="#ff9f2e"/>
+      <rect x="16" y="1" width="3" height="18" fill="#ff5252"/>
+    </svg>
+    АУДИОПРОЦЕССОР <span class="arrow">→</span> ICECAST
+  </div>
+  <span class="dash-summary">2 работает · 1 остановлено</span>
+  <span class="dash-legend">
+    <span class="lg"><i class="d g"></i>вход + выход</span>
+    <span class="lg"><i class="d y"></i>нет выхода</span>
+    <span class="lg"><i class="d r"></i>нет входа</span>
+    <span class="lg"><i class="d off"></i>остановлен</span>
+  </span>
+  <div class="station-picker">
+    <button class="btn">⇩ Экспорт</button>
+    <button class="btn">⇑ Импорт</button>
+    <button class="btn">+ Поток</button>
+  </div>
+  <div class="spacer"></div>
+  <div class="user-menu"><button class="user-menu-btn" title="admin">
+    <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="8" r="3.6"></circle><path d="M4.8 19.4c1.6-3 4-4.6 7.2-4.6s5.6 1.6 7.2 4.6"></path></svg>
+  </button></div>
+</header>
+
+<div id="viewDashboard">
+  <h1 class="page-title">Все потоки</h1>
+
+  <!-- ======================= НОВАЯ КАРТОЧКА ======================= -->
+  <section class="card" id="hostMetricsCard">
+    <div class="card-head">
+      <h2><span class="idx">◉</span>Нагрузка хоста</h2>
+      <span class="updated" id="hmUpdated">обновлено —</span>
+    </div>
+
+    <div class="hm-body">
+      <!-- Кольца: текущее значение -->
+      <div class="hm-rings">
+        <div class="hm-ring">
+          <svg width="96" height="96" viewBox="0 0 96 96">
+            <circle cx="48" cy="48" r="40" fill="none" stroke="rgba(255,255,255,.07)" stroke-width="9"/>
+            <circle id="ringCpu" cx="48" cy="48" r="40" fill="none" stroke="#6aa4ff" stroke-width="9"
+                    stroke-linecap="round" stroke-dasharray="251.3" stroke-dashoffset="251.3"
+                    transform="rotate(-90 48 48)"/>
+          </svg>
+          <div class="val"><span id="ringCpuVal">—</span><small>%</small></div>
+          <div class="lbl">CPU хоста</div>
+          <div class="sub" id="ringCpuSub">load1 —</div>
+        </div>
+        <div class="hm-ring">
+          <svg width="96" height="96" viewBox="0 0 96 96">
+            <circle cx="48" cy="48" r="40" fill="none" stroke="rgba(255,255,255,.07)" stroke-width="9"/>
+            <circle id="ringMem" cx="48" cy="48" r="40" fill="none" stroke="#3ddc84" stroke-width="9"
+                    stroke-linecap="round" stroke-dasharray="251.3" stroke-dashoffset="251.3"
+                    transform="rotate(-90 48 48)"/>
+          </svg>
+          <div class="val"><span id="ringMemVal">—</span><small>%</small></div>
+          <div class="lbl">Память хоста</div>
+          <div class="sub" id="ringMemSub">—</div>
+        </div>
+      </div>
+
+      <!-- Тренд: история -->
+      <div>
+        <div class="hm-trend-head">
+          <div class="hm-legend">
+            <span><i style="background:#6aa4ff"></i>CPU, %</span>
+            <span><i style="background:#3ddc84"></i>Память, %</span>
+          </div>
+          <div class="hm-seg" id="hmSeg">
+            <button data-min="60" class="active">1 ч</button>
+            <button data-min="360">6 ч</button>
+          </div>
+          <button class="hm-demo" id="hmDemo">▶ показать эпизод волн</button>
+        </div>
+        <svg class="hm-chart" id="hmChart" preserveAspectRatio="none" viewBox="0 0 600 120"></svg>
+        <div class="hm-note" id="hmNote"></div>
+      </div>
+    </div>
+
+    <!-- По воркерам -->
+    <div class="hm-workers" id="hmWorkers"></div>
+  </section>
+
+  <!-- ======================= типовые карточки потоков ======================= -->
+  <div class="dash-grid">
+    <div class="stream-card"><h3>Радио 3</h3><div class="meta">push · приём :9501/live · выходов 1</div><div class="state">● работает · вход подключён</div></div>
+    <div class="stream-card yellow"><h3>Радио 2</h3><div class="meta">pull · 2 выхода</div><div class="state">● работает · выход не подключён</div></div>
+    <div class="stream-card" style="border-left-color: var(--text-dim)"><h3>Радио 4</h3><div class="meta">pull · 1 выход</div><div class="state">○ остановлен</div></div>
+  </div>
+</div>
+
+<script>
+/* ============================================================
+   МАКЕТНЫЙ ГЕНЕРАТОР ДАННЫХ.
+   В проде вместо этого — GET /api/metrics?minutes=N, читающий
+   те же файлы logs/metrics-*.log, которые панель уже пишет.
+   ============================================================ */
+const STEP = 60;                 // шаг метрик, сек
+let windowMin = 60;              // выбранное окно тренда
+let waveDemo = location.hash === "#waves";  // режим демонстрации волн
+let series = buildSeries(360);   // 6 часов точек
+
+function noise(rng) { let s = rng; return () => (s = (s * 1103515245 + 12345) % 2147483648) / 2147483648; }
+
+function buildSeries(points) {
+  const rnd = noise(42);
+  const now = Date.now() / 1000;
+  const out = [];
+  for (let i = points - 1; i >= 0; i--) {
+    const t = now - i * STEP;
+    // базовая линия: CPU 12-25%, память 38-44%
+    let cpu = 16 + rnd() * 8 + Math.sin(i / 9) * 3;
+    let mem = 40 + rnd() * 3 + Math.sin(i / 40) * 2;
+    if (waveDemo && i < 130 && i > 10) {
+      const ph = (i - 10) % 18;                 // период волны ~18 мин
+      if (ph < 6) { cpu = 1 + rnd() * 2; }      // провал: тишина
+      else if (ph < 9) { cpu = 88 + rnd() * 10; } // всплеск: догонка
+    }
+    out.push({ t, cpu: Math.max(0, Math.min(100, cpu)), mem });
+  }
+  return out;
+}
+
+/* ---------- кольца ---------- */
+function setRing(circleEl, valEl, value) {
+  const C = 251.3;
+  circleEl.style.transition = "stroke-dashoffset .6s ease";
+  circleEl.style.strokeDashoffset = C * (1 - Math.min(100, Math.max(0, value)) / 100);
+  valEl.textContent = Math.round(value);
+}
+
+/* ---------- тренд ---------- */
+function renderChart() {
+  const svg = document.getElementById("hmChart");
+  const W = 600, H = 120, PAD = 4;
+  const from = series[series.length - 1].t - windowMin * 60;
+  const pts = series.filter(p => p.t >= from);
+  const x = t => PAD + (t - from) / (windowMin * 60) * (W - 2 * PAD);
+  const y = v => H - PAD - (v / 100) * (H - 2 * PAD);
+  const line = (key, color) => {
+    const d = pts.map(p => (x(p.t)).toFixed(1) + "," + y(p[key]).toFixed(1)).join(" ");
+    return '<polyline fill="none" stroke="' + color + '" stroke-width="1.6" points="' + d + '"/>';
+  };
+  // сетка 25/50/75%
+  let grid = "";
+  [25, 50, 75].forEach(v => {
+    grid += '<line x1="' + PAD + '" x2="' + (W - PAD) + '" y1="' + y(v) + '" y2="' + y(v) +
+            '" stroke="rgba(255,255,255,.05)" stroke-width="1"/>';
+  });
+  svg.innerHTML = grid + line("mem", "#3ddc84") + line("cpu", "#6aa4ff");
+}
+
+/* ---------- воркеры ---------- */
+function renderWorkers() {
+  const demo = [
+    { id: "radio-main",   cpu: waveDemo ? 61 : 34, mem: 612, max: 100 },
+    { id: "radio-backup", cpu: waveDemo ? 22 : 12, mem: 388, max: 100 },
+  ];
+  const colors = v => v > 85 ? "#ff4d5a" : v > 60 ? "#ff9f2e" : "#3ddc84";
+  document.getElementById("hmWorkers").innerHTML = demo.map(w =>
+    '<div class="hm-worker">' +
+      '<div class="wname"><span>' + w.id + '</span><span>' + w.cpu + '% · ' +
+        Math.round(w.mem) + ' МБ</span></div>' +
+      '<div class="wbar"><i style="width:' + w.cpu + '%;background:' + colors(w.cpu) + '"></i></div>' +
+      '<div class="wsub">CPU воркера за последнюю минуту</div>' +
+    '</div>').join("");
+}
+
+/* ---------- обновление ---------- */
+function refresh() {
+  const last = series[series.length - 1];
+  setRing(document.getElementById("ringCpu"), document.getElementById("ringCpuVal"), last.cpu);
+  setRing(document.getElementById("ringMem"), document.getElementById("ringMemVal"), last.mem);
+  document.getElementById("ringCpuSub").textContent = "load1 0.41";
+  document.getElementById("ringMemSub").textContent = "из 15.4 ГБ";
+  document.getElementById("hmUpdated").textContent =
+    "обновлено " + new Date(last.t * 1000).toLocaleTimeString("ru-RU");
+  renderChart();
+  renderWorkers();
+  document.getElementById("hmNote").textContent = waveDemo
+    ? "ЭПИЗОД ВОЛН: провал (тишина) → всплеск (догонка). В макете это демонстрация; в проде так выглядит деградация цепочки."
+    : "";
+}
+
+document.getElementById("hmSeg").addEventListener("click", e => {
+  const b = e.target.closest("button"); if (!b) return;
+  windowMin = +b.dataset.min;
+  document.querySelectorAll("#hmSeg button").forEach(x => x.classList.toggle("active", x === b));
+  renderChart();
+});
+document.getElementById("hmDemo").addEventListener("click", () => {
+  waveDemo = !waveDemo;
+  document.getElementById("hmDemo").textContent = waveDemo ? "■ выключить волны" : "▶ показать эпизод волн";
+  refresh();
+});
+
+/* имитация живого потока: каждые 3 с новая точка */
+setInterval(() => {
+  const rnd = noise(Date.now() % 100000);
+  const last = series[series.length - 1];
+  let cpu = 16 + rnd() * 8;
+  if (waveDemo) {
+    const ph = (series.length % 18);
+    if (ph < 6) cpu = 1 + rnd() * 2; else if (ph < 9) cpu = 88 + rnd() * 10;
+  }
+  series.push({ t: last.t + STEP, cpu, mem: 40 + rnd() * 3 });
+  if (series.length > 360) series.shift();
+  refresh();
+}, 3000);
+
+if (waveDemo) document.getElementById("hmDemo").textContent = "■ выключить волны";
+
+refresh();
+</script>
+</body>
+</html>
