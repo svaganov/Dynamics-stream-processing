@@ -84,6 +84,11 @@ _relay_spec = _ilu.spec_from_file_location(
 metadata_relay = _ilu.module_from_spec(_relay_spec)
 _relay_spec.loader.exec_module(metadata_relay)
 
+_metrics_spec = _ilu.spec_from_file_location(
+    "panel_metrics", os.path.join(BASE_DIR, "metrics.py"))
+metrics = _ilu.module_from_spec(_metrics_spec)
+_metrics_spec.loader.exec_module(metrics)
+
 # --------------------------------------------------------------------------
 # Шаблон станции. Движок запуска не привязан к этой модели: на этапе 2
 # с тем же реестром станций сможет работать Liquidsoap-воркер.
@@ -1074,6 +1079,10 @@ class DockerWorkerManager:
                     labels={"audio-panel": "1", "audio-panel.station": self.station_id},
                     extra_hosts={"host.docker.internal": "host-gateway"},
                     network=WORKER_NETWORK,
+                    # Ротация json-лога контейнера: ~сутки записей воркера.
+                    log_config=docker.types.LogConfig(
+                        type="json-file",
+                        config={"max-size": "512k", "max-file": "2"}),
                 )
                 if publish_ports:
                     create_kwargs["ports"] = publish_ports
@@ -1089,6 +1098,10 @@ class DockerWorkerManager:
                     )],
                     labels={"audio-panel": "1", "audio-panel.station": self.station_id},
                     extra_hosts={"host.docker.internal": "host-gateway"},
+                    # Ротация json-лога контейнера: ~сутки записей воркера.
+                    log_config=docker.types.LogConfig(
+                        type="json-file",
+                        config={"max-size": "512k", "max-file": "2"}),
                     # Telnet-сервер управления: на хосте доступен только с 127.0.0.1
                     # на случайном порту — панель находит его через Docker API.
                     ports=dict(publish_ports, **{
@@ -1817,6 +1830,9 @@ def start_analyzer(station_id, cfg):
             detach=True,
             labels={"audio-panel": "1", "audio-panel.analyzer": station_id},
             extra_hosts={"host.docker.internal": "host-gateway"},
+            log_config=docker.types.LogConfig(
+                type="json-file",
+                config={"max-size": "512k", "max-file": "2"}),
             # UI и WebSocket анализатора публикуются на ANALYZER_BIND
             # (по умолчанию все интерфейсы — UI доступен с любого ПК в сети,
             # как и сама панель; контейнер не запущен — порта нет)
@@ -2710,6 +2726,14 @@ def main():
     print("  Откройте в браузере: http://{}:{}".format(host, port))
     print("  Станций в реестре: {}".format(len(doc["streams"])))
     threading.Thread(target=_autostart_streams, args=(doc,), daemon=True).start()
+    # Фоновый сбор нагрузки (CPU/RAM хоста, CPU/RAM воркеров) в лог с
+    # почасовой ротацией и хранением 6 часов — для диагностики эфирных
+    # инцидентов по соотношению с нагрузкой.
+    stop_metrics = metrics.start_metrics_logger()
+    if stop_metrics is not None:
+        print("  Метрики нагрузки: {}/ (раз в {} с, хранение {} ч)".format(
+            metrics.DEFAULT_LOG_DIR, metrics.DEFAULT_INTERVAL,
+            metrics.DEFAULT_KEEP_HOURS))
     if path:
         print("  FFmpeg: {} ({})".format(path, version or "версия не определена"))
     else:

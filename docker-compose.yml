@@ -40,6 +40,12 @@ services:
     # переписываются на host.docker.internal (и воркерам, и подслушке).
     extra_hosts:
       - "host.docker.internal:host-gateway"
+    # Ротация лога контейнера: json-file без лимита рос бы неограниченно.
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "2"
     environment:
       HOST: 0.0.0.0
       PORT: 8770
