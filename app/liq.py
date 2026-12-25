@@ -415,6 +415,13 @@ def _output_sections(cfg, station_id, station_name):
                 mount=str(ice.get("mount") or "/stream")),
             '{flag} = interactive.bool("{flag}", false)'.format(flag=flag),
             '{flag}_ref = interactive.bool.ref("{flag}")'.format(flag=flag),
+            # Независимость выходов: buffer() отдаёт источник выхода в
+            # собственные (вложенные) часы. Если этот Icecast/сеть подвисает
+            # на TCP-записи, отстают только часы ЭТОГО выхода; обработка и
+            # остальные выходы идут ровно. Накопленное сверх max=10 с
+            # отбрасывается (overrun), а не выстреливает догонкой в эфир.
+            # Цена — ~1 с дополнительной задержки на выходе (предбуфер).
+            'out_src_{oid} = buffer(id="outbuf_{oid}", max=10., s)'.format(oid=oid),
             "output.icecast(",
             '  id="icecast_{oid}",'.format(oid=oid),
             '  host="{host}",'.format(host=_liq_string(ice.get("host", "127.0.0.1"))),
@@ -428,7 +435,7 @@ def _output_sections(cfg, station_id, station_name):
             "  on_connect={{{flag}_ref := true}},".format(flag=flag),
             "  on_disconnect={{{flag}_ref := false}},".format(flag=flag),
             "  {},".format(_encoder_format(enc)),
-            "  s",
+            "  out_src_{oid}".format(oid=oid),
             ")",
             "",
         ]
@@ -506,12 +513,20 @@ def generate_liq_script(cfg):
             "# читать источник неоткуда (harbor принимает, но не раздаёт).",
             "# Обрыв входа даёт тишину — сама раздача продолжает жить.",
             "input_mon = fallback(track_sensitive=false, [input_s, blank()])",
+            # Свои часы и у монитора: медленный слушатель подслушки не должен
+            # блокировать главные часы эфирного тракта (как у выходов Icecast).
+            # fallible=true: buffer() делает источник фоллибельным, поэтому
+            # и output.harbor переводим в fallible-режим (как output.icecast);
+            # обрыв входа по-прежнему даёт тишину — input_mon нефоллибелен
+            # за счёт fallback на blank().
+            'input_mon_out = buffer(id="input_monitor_buf", max=10., input_mon)',
             "output.harbor(",
             '  id="input_monitor",',
+            "  fallible=true,",
             "  port={port},".format(port=monitor_port),
             '  mount="/input-monitor",',
             "  %mp3(bitrate=128, samplerate=44100, stereo=true),",
-            "  input_mon",
+            "  input_mon_out",
             ")",
         ]
     else:

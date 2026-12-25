@@ -422,6 +422,35 @@ class LiqGeneratorTest(unittest.TestCase):
         self.assertNotIn("pw2", masked)
         self.assertIn("pw1", script)
 
+    def test_outputs_decoupled_by_buffer_clocks(self):
+        # Независимость выходов: каждый получает источник через
+        # buffer(max=10.) — собственные вложенные часы. Зависший на записи
+        # Icecast одного выхода отстаёт сам, а не тормозит остальные выходы
+        # и обработку; накопленное сверх max отбрасывается (overrun).
+        cfg = make_cfg(outputs=[
+            make_output(out_id="hi", mount="/hi", password="pw1"),
+            make_output(out_id="low", mount="/low", password="pw2"),
+        ])
+        script = liq.generate_liq_script(cfg)
+        self.assertIn('out_src_hi = buffer(id="outbuf_hi", max=10., s)', script)
+        self.assertIn('out_src_low = buffer(id="outbuf_low", max=10., s)', script)
+        # output.icecast получает буферизованный источник, а не общий s
+        self.assertIn("  out_src_hi\n)", script)
+        self.assertIn("  out_src_low\n)", script)
+
+    def test_push_input_monitor_decoupled_by_buffer(self):
+        # Монитор входа push-станции — тоже в своих часах: медленный
+        # слушатель подслушки не блокирует эфирный тракт.
+        cfg = make_cfg(source={
+            "mode": "push", "url": "",
+            "push": {"port": 9501, "mount": "/live", "user": "source", "password": "pw"},
+        })
+        script = liq.generate_liq_script(cfg)
+        self.assertIn(
+            'input_mon_out = buffer(id="input_monitor_buf", max=10., input_mon)',
+            script)
+        self.assertIn("  input_mon_out\n)", script)
+
     def test_disabled_outputs_skipped_dummy_when_all_off(self):
         cfg = make_cfg(outputs=[
             make_output(out_id="on", mount="/on", password="pw"),
