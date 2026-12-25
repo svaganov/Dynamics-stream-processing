@@ -435,12 +435,29 @@ function setupAudioPreview() {
   });
 }
 
+// Подслушка HLS (m3u8): через hls.js (Media Source Extensions) во всех
+// браузерах с MSE; без MSE — нативный src (Safari). Экземпляр один,
+// пересоздаётся при смене потока и уничтожается при отключении.
+let previewHls = null;
+
+function destroyPreviewHls() {
+  if (previewHls) {
+    try { previewHls.destroy(); } catch (e) { /* уже уничтожен */ }
+    previewHls = null;
+  }
+}
+
+function isHlsPreviewUrl(url) {
+  return /\.m3u8(\?|#|$)/i.test(url || '');
+}
+
 function setAudioPreviewUrl(url) {
   const audio = document.getElementById('preview-audio');
   const btn = document.getElementById('preview-play-btn');
   if (!audio || !btn) return;
 
   stopAudioPreview();
+  destroyPreviewHls();
 
   if (url) {
     // Браузер работает на хосте: host.docker.internal доступен только внутри контейнеров
@@ -450,8 +467,30 @@ function setAudioPreviewUrl(url) {
       if (u.hostname === 'host.docker.internal') u.hostname = window.location.hostname;
       previewUrl = u.toString();
     } catch (e) { /* нестандартный URL — используем как есть */ }
-    audio.src = previewUrl;
-    audio.load();
+
+    // hls.js — приоритетно: он надёжнее нативной проверки canPlayType,
+    // которая в части Chromium-сборок отвечает "maybe", но реально HLS
+    // не играет. Нативный src — запасной путь (Safari без MSE).
+    if (isHlsPreviewUrl(previewUrl) && window.Hls && window.Hls.isSupported()) {
+      previewHls = new window.Hls({ enableWorker: true });
+      previewHls.on(window.Hls.Events.ERROR, (_event, data) => {
+        // Фатальные ошибки (манифест/сеть) — видимым сообщением, иначе
+        // кнопка «Слушать» молча не играет и причина непонятна.
+        if (data && data.fatal) {
+          console.error('[Preview] HLS fatal:', data.details);
+          addAlert('error', 'HLS preview error: ' + (data.details || data.type));
+        }
+      });
+      // Через same-origin прокси бэкенда: большинство CDN не отдают
+      // Access-Control-Allow-Origin, и прямой fetch плейлиста/сегментов
+      // hls.js блокируется CORS. Анализ идёт напрямую ffmpeg'ом — независимо.
+      previewHls.loadSource('/api/hls-proxy?url=' + encodeURIComponent(previewUrl));
+      previewHls.attachMedia(audio);
+    } else {
+      // Нативный HLS (Safari) или обычный прогрессивный поток (MP3/AAC/Icecast)
+      audio.src = previewUrl;
+      audio.load();
+    }
     btn.disabled = false;
   } else {
     audio.removeAttribute('src');

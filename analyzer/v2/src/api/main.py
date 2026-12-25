@@ -14,7 +14,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.staticfiles import StaticFiles
 
 from v2.src.core.config import config
-from v2.src.api.routers import health
+from v2.src.api.routers import health, hls_proxy
 from v2.src.api.websocket import handler as ws_handler
 
 
@@ -43,6 +43,8 @@ def create_app() -> FastAPI:
 
     # REST routers
     app.include_router(health.router, prefix="/api", tags=["health"])
+    # HLS-прокси для браузерной подслушки m3u8 без CORS-ограничений CDN
+    app.include_router(hls_proxy.router, tags=["hls-proxy"])
 
     # WebSocket router
     app.include_router(ws_handler.router, tags=["websocket"])

@@ -8,6 +8,7 @@ from typing import Optional
 import numpy as np
 
 from v2.src.inputs.http_stream import HTTPAudioInput
+from v2.src.inputs.hls_bitrate import HlsBitrateEstimator
 from v2.src.analyzers.audio.audio_analyzer import AudioAnalyzer
 from v2.src.api.websocket.manager import manager
 from v2.src.core.config import config
@@ -37,6 +38,11 @@ class AudioPipeline:
             channels=config.audio.channels,
         )
 
+        # Для HLS ffmpeg не сообщает битрейт — график пропускной
+        # способности питаем оценкой по сегментам плейлиста
+        self._hls_bitrate = HlsBitrateEstimator()
+        self._hls_bitrate.on_data(self._on_bitrate)
+
         self._url: Optional[str] = None
         self._running = False
         self._last_metadata: Optional[dict] = None
@@ -56,10 +62,13 @@ class AudioPipeline:
             self._metadata_heartbeat_loop()
         )
         await self._input.connect(url)
+        if ".m3u8" in url.lower():
+            await self._hls_bitrate.start(url)
 
     async def stop(self) -> None:
         """Stop pipeline and cleanup."""
         self._running = False
+        await self._hls_bitrate.stop()
         if self._metadata_heartbeat_task:
             self._metadata_heartbeat_task.cancel()
             try:
